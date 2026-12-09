@@ -210,9 +210,15 @@ Verweis auf die VirusTotal-Nutzungsbedingungen im README.
 5. **M4 Installer**: MSI, `.deb`, Release-Workflow.
 6. **M5 (optional)**: Windows-11-Menü, macOS.
 
-## 10. Offene Punkte
+## 10. Entscheidungen
 
-- **Name**: „VirusTotal“ ist eine Marke von Google/Chronicle. Ein Name ohne „VirusTotal“
-  im Produktnamen (Beschreibung „für VirusTotal“) ist rechtlich sicherer.
+- **Name**: `vt-scan` (ohne „VirusTotal“ im Produktnamen). Beschreibung „für VirusTotal“
+  und Hinweis „nicht mit VirusTotal verbunden“.
+- **Pop!_OS**: 22.04 (Nautilus) und 24.04+ (COSMIC Files) werden beide unterstützt.
+  `vt-scan install` erkennt vorhandene Dateimanager und registriert sich in allen.
+
+## 11. Offene Punkte
+
 - **Code-Signing**: Ohne Zertifikat warnt Windows SmartScreen beim MSI; für das
-  Windows-11-Menü ist Signierung Pflicht. Kosten und Bezug klären.
+  Windows-11-Menü ist Signierung Pflicht. Wird später geklärt; bis dahin unsigniert
+  und nur klassisches Kontextmenü.
