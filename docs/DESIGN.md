@@ -212,6 +212,21 @@ Verweis auf die VirusTotal-Nutzungsbedingungen im README.
 
 ## 10. Entscheidungen
 
+- **Kommandozeile**: `vt-scan hash|upload|key`. Sie ist die erste nutzbare Oberfläche
+  und dient später dem Kontextmenü als Einstieg. Texte vorerst nur Englisch; die
+  Übersetzung (Fluent, de/en) kommt mit der GUI in M2. `upload` schlägt zuerst per Hash
+  nach und lädt nur Unbekanntes hoch (`--always-upload` schaltet das ab); vor dem Upload
+  steht immer die Datenschutz-Warnung, bestätigt interaktiv oder mit `--yes`.
+- **Exit-Codes**: 0 nichts gefunden, 1 Funde, 2 Fehler, 3 nicht alle Dateien geprüft.
+- **HTTP**: `ureq` 3 mit `rustls` (aws-lc-rs) und dem Zertifikatsspeicher des
+  Betriebssystems, damit TLS-prüfende Firmen-Proxys funktionieren. `ureq` hängt in einer
+  Endlosschleife, wenn ein Body mit fester Länge zu früh endet (Datei schrumpft während
+  des Uploads); ein eigener Reader macht daraus einen Fehler.
+- **Coverage pro Crate**: Jede Crate muss ihren Code mit eigenen Tests vollständig
+  abdecken (`scripts/coverage.sh`). Ausnahmen (`coverage(off)`, `.cargo/mutants.toml`)
+  sind auf Einzeiler beschränkt, die ein echtes Terminal oder einen echten
+  Credential-Speicher brauchen, und dort begründet.
+
 - **Name**: `vt-scan` (ohne „VirusTotal“ im Produktnamen). Beschreibung „für VirusTotal“
   und Hinweis „nicht mit VirusTotal verbunden“.
 - **Pop!_OS**: 22.04 (Nautilus) und 24.04+ (COSMIC Files) werden beide unterstützt.

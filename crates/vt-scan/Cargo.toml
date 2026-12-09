@@ -1,0 +1,23 @@
+[package]
+name = "vt-scan"
+description = "Check files with VirusTotal from the context menu of the file manager"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+clap = { version = "4.6.10", features = ["derive"] }
+rpassword = "7.5.5"
+vt-api = { version = "0.1.0", path = "../vt-api" }
+vt-core = { version = "0.1.0", path = "../vt-core" }
+vt-integration = { version = "0.1.0", path = "../vt-integration" }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+keyring-core = "1.1.0"
+tempfile = "3.27.0"

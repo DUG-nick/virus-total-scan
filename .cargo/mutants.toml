@@ -9,4 +9,7 @@ exclude_re = [
     # on the machine, so unit tests cannot pin it down; the Windows CI runner
     # checks it against the real Credential Manager (system_store_roundtrip).
     "replace platform_store -> ",
+    # Reads the API key from the terminal without echo; needs an interactive
+    # terminal. The surrounding logic is tested with a substitute reader.
+    "replace prompt_hidden -> ",
 ]
