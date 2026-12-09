@@ -252,7 +252,7 @@ pub(crate) mod tests {
     }
 
     /// Runs frames until `done` holds.
-    fn settle(harness: &mut Harness<'_, App>, done: impl Fn(&App) -> bool) {
+    fn settle(harness: &mut Harness<'_, App>, done: &dyn Fn(&App) -> bool) {
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
             harness.step();
@@ -320,7 +320,7 @@ pub(crate) mod tests {
         assert!(!disabled(&harness, "Save and continue"));
         click(&mut harness, "Save and continue");
         assert_eq!(fake.stored_key().as_deref(), Some("key"));
-        settle(&mut harness, results);
+        settle(&mut harness, &results);
         harness.get_by_label("1 file: ✔ 1 clean");
         harness.get_by_label("Open report");
     }
@@ -372,14 +372,14 @@ pub(crate) mod tests {
         harness.step();
         assert_eq!(page(harness.state()), Some(&Page::Scope));
         click(&mut harness, "Weiter");
-        settle(&mut harness, |app| page(app) == Some(&Page::Overview));
+        settle(&mut harness, &|app| page(app) == Some(&Page::Overview));
         harness.get_by_label("2 Dateien, zusammen 2 B.");
         click(&mut harness, "Zurück");
         assert_eq!(page(harness.state()), Some(&Page::Scope));
         click(&mut harness, "Weiter");
-        settle(&mut harness, |app| page(app) == Some(&Page::Overview));
+        settle(&mut harness, &|app| page(app) == Some(&Page::Overview));
         click(&mut harness, "Starten");
-        settle(&mut harness, results);
+        settle(&mut harness, &results);
         harness.get_by_label("2 Dateien: ? 1 unbekannt · ✔ 1 sauber");
 
         press(&mut harness, "Als CSV kopieren");
@@ -398,7 +398,7 @@ pub(crate) mod tests {
         assert!(disabled(&harness, "0 Dateien hochladen"));
         click(&mut harness, "Alle auswählen");
         click(&mut harness, "Eine Datei hochladen");
-        settle(&mut harness, results);
+        settle(&mut harness, &results);
         assert_eq!(fake.calls(), ["report", "report", "upload new.txt"]);
         harness.get_by_label("2 Dateien: ✔ 2 sauber");
         press(&mut harness, "Schließen");
@@ -410,7 +410,7 @@ pub(crate) mod tests {
         let fake = Fake::with_key();
         let file = fake.file("bad.exe", "1");
         let mut harness = harness(start(&fake, Mode::Upload, &[&file], Lang::En));
-        settle(&mut harness, |app| {
+        settle(&mut harness, &|app| {
             matches!(page(app), Some(Page::Choose(_)))
         });
         harness.get_by_label_contains("Do not upload confidential");
@@ -418,7 +418,7 @@ pub(crate) mod tests {
         assert!(results(harness.state()));
         click(&mut harness, "Upload unknown files…");
         click(&mut harness, "Upload one file");
-        settle(&mut harness, results);
+        settle(&mut harness, &results);
         harness.get_by_label("1 file: ✖ 1 malicious");
         harness.get_by_label("4 / 74");
         click(&mut harness, "Show only flagged files");
@@ -438,13 +438,20 @@ pub(crate) mod tests {
             .collect();
         let names: Vec<&str> = names.iter().map(String::as_str).collect();
         let mut harness = harness(start(&fake, Mode::Upload, &names, Lang::En));
-        settle(
-            &mut harness,
-            |app| matches!(page(app), Some(Page::Checking(progress)) if progress.waiting.is_some()),
-        );
+        // A pattern instead of a guard: a guard is a branch whose outcome
+        // would depend on when the messages arrive.
+        settle(&mut harness, &|app| {
+            matches!(
+                page(app),
+                Some(Page::Checking(flow::Progress {
+                    waiting: Some(_),
+                    ..
+                }))
+            )
+        });
         harness.get_by_label_contains("for the request limit of the API");
         click(&mut harness, "Cancel");
-        settle(&mut harness, results);
+        settle(&mut harness, &results);
         harness.get_by_label("The scan was cancelled.");
         harness.get_by_label("Upload unknown files…");
     }
@@ -455,13 +462,13 @@ pub(crate) mod tests {
         let file = fake.file("a", "1");
         fake.report("1", Err(ApiError::Unauthorized));
         let mut harness = harness(start(&fake, Mode::Hash, &[&file], Lang::En));
-        settle(&mut harness, results);
+        settle(&mut harness, &results);
         harness.get_by_label("VirusTotal rejected the API key.");
         click(&mut harness, "Change API key");
         assert!(page(harness.state()).is_none());
         type_into(&mut harness, "API key", "key");
         click(&mut harness, "Save and continue");
-        settle(&mut harness, results);
+        settle(&mut harness, &results);
     }
 
     #[test]
@@ -470,7 +477,7 @@ pub(crate) mod tests {
         let fake = Fake::new();
         let mut harness = harness(start(&fake, Mode::Hash, &["x"], Lang::En));
         let frames = std::cell::Cell::new(0);
-        settle(&mut harness, |_| {
+        settle(&mut harness, &|_| {
             frames.set(frames.get() + 1);
             frames.get() > 2
         });
