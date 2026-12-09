@@ -59,6 +59,16 @@ pub fn system() -> Result<Box<dyn Menus>, MenuError> {
     Ok(Box::new(Registry::system()))
 }
 
+impl Registry {
+    /// The keys of all verbs.
+    fn keys(&self) -> Vec<(String, Verb)> {
+        CLASSES
+            .iter()
+            .flat_map(|class| Verb::ALL.map(|verb| (self.key(class, verb), verb)))
+            .collect()
+    }
+}
+
 /// The command line of a verb. Explorer starts it once per selected item.
 #[must_use]
 pub fn command(exe: &str, verb: Verb) -> String {
@@ -71,38 +81,36 @@ impl Menus for Registry {
             .exe
             .to_str()
             .ok_or_else(|| MenuError::UnsupportedPath(menu.exe.clone()))?;
-        let mut changes = Vec::new();
-        for class in CLASSES {
-            for verb in Verb::ALL {
-                let path = self.key(class, verb);
-                let key = CURRENT_USER.create(&path).map_err(refused)?;
-                key.set_string("MUIVerb", menu.labels.of(verb))
-                    .map_err(refused)?;
-                key.set_string("Icon", exe).map_err(refused)?;
-                // One process per item, without the limit of 15 items.
-                key.set_string("MultiSelectModel", "Player")
-                    .map_err(refused)?;
-                key.create("command")
+        self.keys()
+            .into_iter()
+            .map(|(path, verb)| {
+                CURRENT_USER
+                    .create(&path)
+                    .and_then(|key| {
+                        key.set_string("MUIVerb", menu.labels.of(verb))
+                            .and_then(|()| key.set_string("Icon", exe))
+                            // One process per item, without the limit of 15 items.
+                            .and_then(|()| key.set_string("MultiSelectModel", "Player"))
+                            .and_then(|()| key.create("command"))
+                    })
                     .and_then(|command_key| command_key.set_string("", command(exe, verb)))
-                    .map_err(refused)?;
-                changes.push(format!(r"wrote HKEY_CURRENT_USER\{path}"));
-            }
-        }
-        Ok(changes)
+                    .map(|()| format!(r"wrote HKEY_CURRENT_USER\{path}"))
+                    .map_err(refused)
+            })
+            .collect()
     }
 
     fn uninstall(&self) -> Result<Vec<String>, MenuError> {
-        let mut changes = Vec::new();
-        for class in CLASSES {
-            for verb in Verb::ALL {
-                let path = self.key(class, verb);
-                if CURRENT_USER.open(&path).is_ok() {
-                    CURRENT_USER.remove_tree(&path).map_err(refused)?;
-                    changes.push(format!(r"removed HKEY_CURRENT_USER\{path}"));
-                }
-            }
-        }
-        Ok(changes)
+        self.keys()
+            .into_iter()
+            .filter(|(path, _)| CURRENT_USER.open(path).is_ok())
+            .map(|(path, _)| {
+                CURRENT_USER
+                    .remove_tree(&path)
+                    .map(|()| format!(r"removed HKEY_CURRENT_USER\{path}"))
+                    .map_err(refused)
+            })
+            .collect()
     }
 }
 

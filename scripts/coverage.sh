@@ -22,6 +22,10 @@ for crate in "${crates[@]}"; do
     cargo +nightly llvm-cov report --branch --text \
         --ignore-filename-regex "$ignore" \
         --output-path "$out/$crate.txt"
-    "$here/check-coverage.sh" "$out/$crate.json" || status=1
+    if ! "$here/check-coverage.sh" "$out/$crate.json"; then
+        status=1
+        # Show what is missing, so that a failure in CI needs no download.
+        grep -nE '^ *[0-9]+\| +0\||\^0' -B1 "$out/$crate.txt" | head -60 || true
+    fi
 done
 exit "$status"
