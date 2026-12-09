@@ -4,8 +4,8 @@ Prüft Dateien und Ordner direkt aus dem Kontextmenü des Dateimanagers mit
 [VirusTotal](https://www.virustotal.com) – wahlweise per SHA-256-Hash (keine Datei
 verlässt den Rechner) oder per Upload nach ausdrücklicher Bestätigung.
 
-> **Status:** Meilenstein M2: Kern, API-Client, Kommandozeile und Fenster.
-> Kontextmenü und Installer folgen. Details: [docs/DESIGN.md](docs/DESIGN.md).
+> **Status:** Meilenstein M3: Kern, API-Client, Kommandozeile, Fenster und
+> Kontextmenü. Installer folgen. Details: [docs/DESIGN.md](docs/DESIGN.md).
 
 Plattformen: Windows (Explorer), Ubuntu und Pop!_OS (Nautilus, COSMIC Files); macOS später.
 
@@ -20,10 +20,30 @@ Plattformen: Windows (Explorer), Ubuntu und Pop!_OS (Nautilus, COSMIC Files); ma
   eingesehen werden. Keine vertraulichen Dateien hochladen.
 - Dieses Projekt steht in keiner Verbindung zu VirusTotal oder Google.
 
+## Kontextmenü
+
+```sh
+vt-scan install             # Einträge für den aktuellen Benutzer anlegen
+vt-scan install --lang en   # Texte der Einträge auf Englisch
+vt-scan uninstall           # Einträge wieder entfernen
+```
+
+Es gibt zwei Einträge: „Mit VirusTotal prüfen (Hash)“ und „Zu VirusTotal hochladen“.
+Sie gelten für Dateien und Ordner, Administratorrechte sind nicht nötig.
+
+| System | Ort der Einträge |
+|---|---|
+| Windows | Explorer, unter Windows 11 bei „Weitere Optionen anzeigen“ |
+| Ubuntu, Pop!_OS 22.04 (Nautilus) | direkt im Menü, wenn `python3-nautilus` installiert ist (Nautilus danach neu starten: `nautilus -q`), sonst unter „Skripte“ |
+| Pop!_OS 24.04 (COSMIC Files) | direkt im Menü |
+
+Bei mehreren markierten Dateien öffnet sich ein gemeinsames Fenster.
+Unter Windows startet das Menü `vt-scan-gui.exe`, das kein Konsolenfenster öffnet.
+
 ## Fenster
 
 Mit `--gui` öffnet `vt-scan` ein Fenster (Deutsch oder Englisch, nach Systemsprache).
-Das Kontextmenü wird später genau diese Aufrufe verwenden.
+Das Kontextmenü verwendet genau diese Aufrufe.
 
 ```sh
 vt-scan hash --gui ordner/       # Assistent: Umfang, Übersicht, Fortschritt, Ergebnis
@@ -58,7 +78,8 @@ cargo clippy --workspace --all-targets          # pedantic, Warnungen sind Fehle
 cargo test --workspace
 scripts/coverage.sh                             # 100 % Zeilen/Regionen/Branches je Crate
 cargo mutants --workspace
-cargo +nightly fuzz run parse_digest fuzz/corpus/parse_digest fuzz/seeds/parse_digest
+cargo +nightly fuzz list                         # parse_digest, parse_response, parse_frame, parse_context_actions
+cargo +nightly fuzz run parse_frame fuzz/corpus/parse_frame fuzz/seeds/parse_frame
 cargo deny check
 ```
 

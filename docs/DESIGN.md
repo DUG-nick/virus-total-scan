@@ -1,6 +1,6 @@
 # vt-scan – Design
 
-Stand: 2026-12-09 · Status: M2 umgesetzt
+Stand: 2026-12-09 · Status: M3 umgesetzt
 
 ## 1. Ziel
 
@@ -94,8 +94,8 @@ Deshalb läuft `vt-scan` als Einzelinstanz:
 - Der erste Prozess öffnet einen lokalen IPC-Kanal (Named Pipe unter Windows,
   Unix-Socket im `$XDG_RUNTIME_DIR` unter Linux, pro Benutzer).
 - Weitere Prozesse schicken ihre Pfade dorthin und beenden sich.
-- Der erste Prozess sammelt Pfade in einem kurzen Zeitfenster (~300 ms nach dem letzten
-  Eingang) und öffnet ein gemeinsames Fenster. Hash- und Upload-Aufrufe werden getrennt
+- Der erste Prozess sammelt Pfade in einem kurzen Zeitfenster (300 ms nach dem letzten
+  Eingang, höchstens 5 s) und öffnet ein gemeinsames Fenster. Hash- und Upload-Aufrufe werden getrennt
   gebündelt.
 - Das IPC-Nachrichtenformat ist versioniert und wird gefuzzt.
 
@@ -126,7 +126,7 @@ Deutsch und Englisch über Fluent (`fluent-bundle`). Sprache aus der Systemeinst
 - COSMIC Files unterstützt seit April 2026 benutzerdefinierte Kontextaktionen
   (pop-os/cosmic-files#1728) in
   `~/.config/cosmic/com.system76.CosmicFiles/v1/context_actions` (RON-Liste).
-- Unsere Einträge: `selection: Any`, `steps: ["vt-scan hash %F"]` bzw. `upload`.
+- Unsere Einträge: `selection: Any`, `steps: ["'<Pfad>/vt-scan' hash --gui %F"]` bzw. `upload`.
   `%F` übergibt alle markierten Pfade in einem Aufruf.
 - Die Datei kann Einträge des Nutzers enthalten. `vt-scan install/uninstall` liest sie,
   ändert nur die eigenen Einträge und schreibt atomar zurück. Der Parser wird gefuzzt.
@@ -258,6 +258,38 @@ Verweis auf die VirusTotal-Nutzungsbedingungen im README.
   ausgenommen.
 - **Noch offen in der Oberfläche**: Systembenachrichtigung am Ende, Speichern statt
   Kopieren beim Export, Einstellungen (Sprache, Rate) dauerhaft speichern.
+
+- **Kontextmenü (M3)**: `vt-scan install [--lang de|en]` und `vt-scan uninstall`,
+  immer nur für den aktuellen Benutzer.
+  - Windows: Verben `VtScan.Hash` und `VtScan.Upload` unter
+    `HKCU\Software\Classes\*\shell` und `…\Directory\shell`, mit
+    `MultiSelectModel=Player` (keine Grenze von 15 Dateien). Sie starten
+    `vt-scan-gui.exe`, dasselbe Programm im GUI-Subsystem, damit kein Konsolenfenster
+    aufgeht. Fehlt es, startet das Menü `vt-scan.exe`.
+  - Nautilus: Gibt es `libnautilus-python.so` (Erweiterungs-API 3.0 oder 4.0), wird
+    eine Python-Erweiterung geschrieben, die mit beiden APIs läuft. Sonst entsteht ein
+    Skript pro Eintrag. Jede Datei trägt eine Markierungszeile. `uninstall` löscht nur
+    Dateien mit dieser Zeile, `install` überschreibt keine fremden Dateien.
+  - COSMIC Files: Die Konfiguration wird mit unbekannten Feldern abgelehnt und dann
+    nicht verändert, damit Einstellungen einer neueren Version nicht verloren gehen.
+    Geschrieben wird selbst (RON-Rohstrings, also ohne Escapes), atomar über eine
+    temporäre Datei. Der Fuzzer prüft, dass alles Gelesene unverändert zurückgelesen
+    wird.
+  - Erkannt werden die Dateimanager über `nautilus` bzw. `cosmic-files` im `PATH`.
+- **Einzelinstanz (M3)**: Der erste Prozess eines Befehls (`hash` bzw. `upload`) lauscht
+  auf einem lokalen Socket. Unter Linux liegt er in `$XDG_RUNTIME_DIR` (ohne diese
+  Variable gibt es keine Bündelung), unter Windows ist es eine Named Pipe
+  `vt-scan-<Domäne>-<Benutzer>-<Befehl>`. Weitere Prozesse schicken ihre Pfade und
+  warten auf eine Bestätigung. Der erste sammelt, bis 300 ms lang nichts kommt,
+  höchstens 5 s. Jeder Fehler führt zu einem eigenen Fenster statt zu verlorenen Pfaden.
+  Rahmenformat: `VTS1`, Länge, Anzahl, je Pfad Länge und Bytes (UTF-16 unter Windows),
+  höchstens 16 MiB; gefuzzt.
+  - Bekannte Grenzen: Named Pipes haben unter Windows keine Zeitlimits. Ein Prozess,
+    der sich verbindet und nichts schickt, hält den ersten auf. Named Pipes sind für
+    andere Benutzer sichtbar. Ein anderer Benutzer könnte Pfade einschleusen, die dann
+    nur in der Liste erscheinen, denn hochgeladen wird erst nach Auswahl und
+    Bestätigung. Eine Pipe nur für die eigene SID bräuchte `unsafe`-Windows-Aufrufe
+    und ist für später vorgemerkt.
 
 ## 11. Offene Punkte
 
