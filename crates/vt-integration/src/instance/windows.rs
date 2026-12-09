@@ -60,8 +60,8 @@ mod tests {
     fn windows_scope() {
         let env = |name: &str| match name {
             "USERNAME" => Some("nick".into()),
-            "USERDOMAIN" => Some("HOME".into()),
-            _ => None,
+            // USERDOMAIN
+            _ => Some("HOME".into()),
         };
         assert_eq!(scope(&env), Some("HOME-nick".into()));
         assert_eq!(

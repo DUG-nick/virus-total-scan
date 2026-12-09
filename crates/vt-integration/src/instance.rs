@@ -451,6 +451,10 @@ mod tests {
         frame.extend([9, 0, 0, 0, 1]);
         stream.write_all(&frame).unwrap();
         drop(stream);
+        // A header that ends early.
+        let mut stream = LocalSocketStream::connect(name.borrow()).unwrap();
+        stream.write_all(&MAGIC).unwrap();
+        drop(stream);
         assert_eq!(leader.join().unwrap(), Joined::First(paths(&["1"])));
     }
 
