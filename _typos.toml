@@ -1,0 +1,3 @@
+[files]
+# German prose and translations are not checked by the English dictionary.
+extend-exclude = ["docs/*.md", "README.md", "**/locales/de/**", "fuzz/seeds/**"]

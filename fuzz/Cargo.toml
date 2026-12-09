@@ -1,0 +1,23 @@
+[package]
+name = "vt-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "MIT OR Apache-2.0"
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+members = ["."]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+vt-core = { path = "../crates/vt-core" }
+
+[[bin]]
+name = "parse_digest"
+path = "fuzz_targets/parse_digest.rs"
+test = false
+doc = false
+bench = false
