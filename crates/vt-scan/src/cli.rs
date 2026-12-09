@@ -13,6 +13,7 @@ use vt_core::collect::CollectOptions;
 #[derive(Debug, Parser)]
 #[command(
     name = "vt-scan",
+    bin_name = "vt-scan",
     version,
     about = "Check files with VirusTotal.",
     long_about = "Check files with VirusTotal.\n\nExit codes: 0 nothing detected, \
