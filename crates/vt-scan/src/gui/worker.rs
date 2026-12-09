@@ -204,7 +204,7 @@ mod tests {
 
     /// Messages until a report or a listing arrives.
     fn wait(worker: &Worker) -> Vec<Msg> {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(5);
         let mut messages = Vec::new();
         loop {
             messages.extend(worker.poll());
@@ -225,6 +225,19 @@ mod tests {
 
     fn key() -> ApiKey {
         ApiKey::new("key").unwrap()
+    }
+
+    #[test]
+    fn waits_for_late_messages() {
+        // Covers the waiting path of `wait` independent of machine speed.
+        let s = setup(4);
+        let send = s.worker.sink();
+        let late = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(50));
+            send(Msg::Collected(Collection::default()));
+        });
+        assert_eq!(wait(&s.worker), [Msg::Collected(Collection::default())]);
+        late.join().unwrap();
     }
 
     #[test]
@@ -313,7 +326,7 @@ mod tests {
         let b = s.fake.file("b", "2");
         s.worker.lookup(key(), vec![entry(&a), entry(&b)]);
         // Wait until the job sleeps for the rate limit, then cancel.
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(5);
         let mut messages = Vec::new();
         while !messages.iter().any(|msg| matches!(msg, Msg::Waiting(_))) {
             assert!(Instant::now() < deadline, "{messages:?}");

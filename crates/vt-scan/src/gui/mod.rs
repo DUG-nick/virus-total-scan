@@ -253,7 +253,7 @@ pub(crate) mod tests {
 
     /// Runs frames until `done` holds.
     fn settle(harness: &mut Harness<'_, App>, done: impl Fn(&App) -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(5);
         loop {
             harness.step();
             if done(harness.state()) {
@@ -462,6 +462,19 @@ pub(crate) mod tests {
         type_into(&mut harness, "API key", "key");
         click(&mut harness, "Save and continue");
         settle(&mut harness, results);
+    }
+
+    #[test]
+    fn settle_runs_frames_until_done() {
+        // Covers the waiting path of `settle` independent of machine speed.
+        let fake = Fake::new();
+        let mut harness = harness(start(&fake, Mode::Hash, &["x"], Lang::En));
+        let frames = std::cell::Cell::new(0);
+        settle(&mut harness, |_| {
+            frames.set(frames.get() + 1);
+            frames.get() > 2
+        });
+        assert_eq!(frames.get(), 3);
     }
 
     #[test]
