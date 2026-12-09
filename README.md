@@ -25,8 +25,7 @@ Plattformen: Windows (Explorer), Ubuntu und Pop!_OS (Nautilus, COSMIC Files); ma
 ```sh
 cargo clippy --workspace --all-targets          # pedantic, Warnungen sind Fehler
 cargo test --workspace
-cargo +nightly llvm-cov --workspace --branch --json --summary-only --output-path cov.json
-scripts/check-coverage.sh cov.json              # verlangt 100 % Zeilen/Regionen/Branches
+scripts/coverage.sh                             # 100 % Zeilen/Regionen/Branches je Crate
 cargo mutants --workspace
 cargo +nightly fuzz run parse_digest fuzz/corpus/parse_digest fuzz/seeds/parse_digest
 cargo deny check

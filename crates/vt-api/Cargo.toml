@@ -1,0 +1,25 @@
+[package]
+name = "vt-api"
+description = "VirusTotal v3 API client for vt-scan"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+thiserror = "2.0.21"
+ureq = { version = "3.6.0", features = ["platform-verifier"] }
+vt-core = { version = "0.1.0", path = "../vt-core" }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+tempfile = "3.27.0"
+
+[target.'cfg(windows)'.dependencies]
+ureq = { version = "3.6.0", default-features = false, features = ["win-system-proxy"] }

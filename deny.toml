@@ -21,6 +21,8 @@ allow = [
     "Zlib",
     "Unicode-3.0",
     "MPL-2.0",
+    # Mozilla CA certificate data (webpki-roots)
+    "CDLA-Permissive-2.0",
 ]
 
 [bans]

@@ -64,20 +64,14 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-llvm-cov
-      - name: Measure coverage
+      - name: Require 100 % line, region and branch coverage per crate
         shell: bash
-        run: |
-          cargo +nightly llvm-cov --workspace --all-features --branch \
-            --json --summary-only --output-path coverage.json
-          cargo +nightly llvm-cov report --branch --text --output-path coverage.txt
-      - name: Require 100 % line, region and branch coverage
-        shell: bash
-        run: scripts/check-coverage.sh coverage.json
+        run: scripts/coverage.sh coverage
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: coverage-${{ matrix.os }}
-          path: coverage.txt
+          path: coverage
 
   mutants:
     if: github.event_name == 'pull_request'

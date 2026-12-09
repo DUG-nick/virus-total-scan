@@ -13,11 +13,19 @@ members = ["."]
 
 [dependencies]
 libfuzzer-sys = "0.4"
+vt-api = { version = "0.1.0", path = "../crates/vt-api" }
 vt-core = { path = "../crates/vt-core" }
 
 [[bin]]
 name = "parse_digest"
 path = "fuzz_targets/parse_digest.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "parse_response"
+path = "fuzz_targets/parse_response.rs"
 test = false
 doc = false
 bench = false
