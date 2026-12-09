@@ -702,7 +702,7 @@ mod tests {
             out.contains(&format!("not checked  -           {file}")),
             "{out}"
         );
-        assert!(fake.calls().is_empty());
+        assert_eq!(fake.calls(), Vec::<String>::new());
     }
 
     #[test]

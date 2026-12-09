@@ -417,11 +417,12 @@ mod tests {
             .with("/other/e.txt", Node::File(6))
     }
 
-    fn paths(collection: &Collection) -> Vec<&str> {
+    /// Paths with `/` as separator, also on Windows, where `join` uses `\\`.
+    fn paths(collection: &Collection) -> Vec<String> {
         collection
             .files
             .iter()
-            .map(|f| f.path.to_str().unwrap())
+            .map(|f| f.path.to_str().unwrap().replace('\\', "/"))
             .collect()
     }
 
@@ -600,7 +601,7 @@ mod tests {
             .with("/e/locked", Node::Dir)
             .with("/e/uncanonical", Node::Dir);
         let result = collect(&fs, &[p("/e"), p("/missing")], &CollectOptions::default());
-        assert!(result.files.is_empty());
+        assert_eq!(result.files, []);
         let unreadable = |path: &str, error: io::Error| Skipped {
             path: p(path),
             reason: SkipReason::Unreadable(error.to_string()),

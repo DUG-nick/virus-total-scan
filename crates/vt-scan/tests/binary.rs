@@ -29,7 +29,7 @@ fn version() {
 fn usage_error() {
     let output = vt_scan(&["upload"]);
     assert_eq!(output.status.code(), Some(2));
-    assert!(output.stdout.is_empty());
+    assert_eq!(output.stdout, b"");
     assert!(
         String::from_utf8(output.stderr)
             .unwrap()
