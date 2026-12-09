@@ -25,6 +25,9 @@ allow = [
     "CDLA-Permissive-2.0",
     # Boost licence: permissive (clipboard access on Windows)
     "BSL-1.0",
+    # Zero-clause BSD: permissive without conditions (local sockets,
+    # interprocess)
+    "0BSD",
     # Fonts embedded in the window (egui default fonts). They apply to the
     # fonts only; the notices ship with the installers.
     "OFL-1.1",

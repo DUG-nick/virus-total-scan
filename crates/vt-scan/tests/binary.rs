@@ -26,6 +26,19 @@ fn version() {
 }
 
 #[test]
+fn the_program_for_the_context_menu() {
+    let output = Command::new(env!("CARGO_BIN_EXE_vt-scan-gui"))
+        .arg("--version")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        format!("vt-scan {}\n", env!("CARGO_PKG_VERSION"))
+    );
+}
+
+#[test]
 fn usage_error() {
     let output = vt_scan(&["upload"]);
     assert_eq!(output.status.code(), Some(2));

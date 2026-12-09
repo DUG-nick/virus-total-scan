@@ -100,3 +100,7 @@ stopped-cancelled = Die Prüfung wurde abgebrochen.
 stopped-unauthorized = { -virustotal } hat den API-Key abgelehnt.
 stopped-quota = Das Anfragekontingent des API-Keys ist aufgebraucht. Versuche es später erneut.
 stopped-error = Die Prüfung wurde beendet: { $error }
+
+## Context menu of the file manager
+menu-hash = Mit { -virustotal } prüfen (Hash)
+menu-upload = Zu { -virustotal } hochladen

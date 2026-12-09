@@ -15,6 +15,7 @@ members = ["."]
 libfuzzer-sys = "0.4"
 vt-api = { version = "0.1.0", path = "../crates/vt-api" }
 vt-core = { path = "../crates/vt-core" }
+vt-integration = { path = "../crates/vt-integration" }
 
 [[bin]]
 name = "parse_digest"
@@ -26,6 +27,20 @@ bench = false
 [[bin]]
 name = "parse_response"
 path = "fuzz_targets/parse_response.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "parse_frame"
+path = "fuzz_targets/parse_frame.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "parse_context_actions"
+path = "fuzz_targets/parse_context_actions.rs"
 test = false
 doc = false
 bench = false

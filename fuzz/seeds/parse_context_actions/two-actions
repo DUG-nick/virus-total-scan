@@ -1,0 +1,9 @@
+[
+    (
+        name: "Edit",
+        confirm: false,
+        selection: Any,
+        steps: ["code %F"],
+    ),
+    (name: r#"x"#, selection: files, steps: [])
+]

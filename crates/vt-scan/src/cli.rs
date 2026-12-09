@@ -48,6 +48,15 @@ pub enum Command {
         #[arg(long, help = "Upload files even if VirusTotal already has a report")]
         always_upload: bool,
     },
+    /// Add the two commands to the context menu of the file manager
+    /// (Explorer, Nautilus, COSMIC Files).
+    Install {
+        /// Language of the entries; the language of the system by default.
+        #[arg(long, value_enum)]
+        lang: Option<Lang>,
+    },
+    /// Remove the entries from the context menu.
+    Uninstall,
     /// Manage the API key in the credential store of the operating system.
     Key {
         /// What to do with the key.
@@ -109,7 +118,7 @@ impl Command {
     pub const fn scan_args(&self) -> Option<&ScanArgs> {
         match self {
             Self::Hash(scan) | Self::Upload { scan, .. } => Some(scan),
-            Self::Key { .. } => None,
+            Self::Key { .. } | Self::Install { .. } | Self::Uninstall => None,
         }
     }
 }
@@ -227,6 +236,21 @@ mod tests {
             assert_eq!(command.scan_args(), None);
             assert_eq!(command, Command::Key { action });
         }
+    }
+
+    #[test]
+    fn menu_commands() {
+        let command = parse(&["install", "--lang", "de"]).unwrap().command;
+        assert_eq!(command.scan_args(), None);
+        assert_eq!(
+            command,
+            Command::Install {
+                lang: Some(Lang::De)
+            }
+        );
+        let command = parse(&["uninstall"]).unwrap().command;
+        assert_eq!(command.scan_args(), None);
+        assert_eq!(command, Command::Uninstall);
     }
 
     #[test]

@@ -150,7 +150,6 @@ pub fn system() -> Result<Box<dyn Menus>, MenuError> {
 ///
 /// Never fails on Windows.
 #[cfg(windows)]
-#[expect(clippy::unnecessary_wraps, reason = "same signature on all systems")]
 pub fn system() -> Result<Box<dyn Menus>, MenuError> {
     Ok(Box::new(registry::Registry::system()))
 }

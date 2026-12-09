@@ -198,12 +198,17 @@ pub(crate) mod tests {
         }
     }
 
-    /// Ids used in the code, found by looking for `tr("…")` and `tr_with("…"`.
+    /// Ids used in the code, found by looking for `.tr("…")` and
+    /// `.tr_with("…"`.
     fn used_ids() -> BTreeSet<String> {
-        let sources = [include_str!("gui/view.rs"), include_str!("gui/mod.rs")];
+        let sources = [
+            include_str!("gui/view.rs"),
+            include_str!("gui/mod.rs"),
+            include_str!("app.rs"),
+        ];
         let mut ids = BTreeSet::new();
         for source in sources {
-            for marker in ["tr(\"", "tr_with(\""] {
+            for marker in [".tr(\"", ".tr_with(\""] {
                 for (start, _) in source.match_indices(marker) {
                     let rest = &source[start + marker.len()..];
                     let end = rest.find('"').unwrap();

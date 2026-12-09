@@ -100,3 +100,7 @@ stopped-cancelled = The scan was cancelled.
 stopped-unauthorized = { -virustotal } rejected the API key.
 stopped-quota = The request quota of the API key is used up. Try again later.
 stopped-error = The scan stopped: { $error }
+
+## Context menu of the file manager
+menu-hash = Check with { -virustotal } (hash)
+menu-upload = Upload to { -virustotal }

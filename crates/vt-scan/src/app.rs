@@ -1,6 +1,9 @@
 //! The commands.
 
 use std::ffi::OsString;
+use std::io;
+use std::path::PathBuf;
+use std::process::ExitCode;
 use std::sync::Arc;
 
 use clap::Parser;
@@ -9,12 +12,14 @@ use vt_core::collect::{FileEntry, FileSystem, StdFileSystem, collect};
 use vt_core::scan::{FileResult, Outcome, Report, Scanner, StopReason, UploadConsent, VirusTotal};
 use vt_core::time::{CancelToken, Clock, RateLimiter, SystemClock};
 use vt_integration::credentials::{CredentialError, KeyStore};
+use vt_integration::instance::{Instances, Joined, LocalSockets};
+use vt_integration::menu::{self, Labels, Menu, MenuError, Menus};
 
 use crate::cli::{Cli, Command, KeyAction, ScanArgs};
 use crate::console::{Console, say};
 use crate::gui::flow::Mode;
 use crate::gui::{App, Start, native_options};
-use crate::i18n::Lang;
+use crate::i18n::{Lang, Texts};
 use crate::output::{Exit, write_collection_notes, write_progress, write_report};
 
 /// Everything the commands need from the outside world. Shared with the
@@ -42,6 +47,23 @@ pub trait Environment: Send + Sync {
     ///
     /// Returns a message if the window cannot be opened.
     fn show_window(&self, start: Start) -> Result<(), String>;
+
+    /// The context menu of the file manager.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the system has none that `vt-scan` supports.
+    fn menus(&self) -> Result<Box<dyn Menus>, MenuError>;
+
+    /// Finds the instance that collects the paths of a selection.
+    fn instances(&self) -> Box<dyn Instances>;
+
+    /// The path of the running program.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the system cannot tell.
+    fn current_exe(&self) -> io::Result<PathBuf>;
 }
 
 impl std::fmt::Debug for dyn Environment {
@@ -84,6 +106,27 @@ impl Environment for System {
         )
         .map_err(|error| error.to_string())
     }
+
+    fn menus(&self) -> Result<Box<dyn Menus>, MenuError> {
+        menu::system()
+    }
+
+    fn instances(&self) -> Box<dyn Instances> {
+        LocalSockets::system()
+    }
+
+    fn current_exe(&self) -> io::Result<PathBuf> {
+        std::env::current_exe()
+    }
+}
+
+/// The program: runs the command line of this process in the real
+/// environment.
+pub fn main() -> ExitCode {
+    let mut console = Console::stdio();
+    let env: Arc<dyn Environment> = Arc::new(System::default());
+    let exit = run(std::env::args_os().collect(), &env, &mut console);
+    ExitCode::from(exit.code())
 }
 
 /// Runs the program with the given arguments, including the program name.
@@ -103,6 +146,10 @@ pub fn run(args: Vec<OsString>, env: &Arc<dyn Environment>, console: &mut Consol
     };
     match cli.command {
         Command::Key { action } => key(action, env.as_ref(), console),
+        Command::Install { lang } => {
+            install(lang.unwrap_or_else(Lang::detect), env.as_ref(), console)
+        }
+        Command::Uninstall => changed(env.menus().and_then(|menus| menus.uninstall()), console),
         Command::Hash(scan) if scan.gui => window(Mode::Hash, scan, env, console),
         Command::Upload { scan, .. } if scan.gui => window(Mode::Upload, scan, env, console),
         Command::Hash(scan) => scan_files(&scan, None, env.as_ref(), console),
@@ -119,12 +166,62 @@ pub fn run(args: Vec<OsString>, env: &Arc<dyn Environment>, console: &mut Consol
     }
 }
 
+fn install(lang: Lang, env: &dyn Environment, console: &mut Console) -> Exit {
+    let exe = match env.current_exe() {
+        Ok(exe) => exe,
+        Err(error) => {
+            say!(console.err, "error: cannot find the program: {error}");
+            return Exit::Error;
+        }
+    };
+    let texts = Texts::new(lang);
+    let menu = Menu {
+        exe: menu::program(&exe),
+        labels: Labels {
+            hash: texts.tr("menu-hash"),
+            upload: texts.tr("menu-upload"),
+        },
+    };
+    changed(env.menus().and_then(|menus| menus.install(&menu)), console)
+}
+
+/// Reports the changes of the context menu.
+fn changed(result: Result<Vec<String>, MenuError>, console: &mut Console) -> Exit {
+    match result {
+        Ok(changes) if changes.is_empty() => {
+            say!(console.out, "nothing to change");
+            Exit::Clean
+        }
+        Ok(changes) => {
+            for change in changes {
+                say!(console.out, "{change}");
+            }
+            Exit::Clean
+        }
+        Err(error) => {
+            say!(console.err, "error: {error}");
+            Exit::Error
+        }
+    }
+}
+
+/// Opens the window, unless an instance started a moment earlier takes the
+/// paths: Windows Explorer starts one instance per selected item.
 fn window(mode: Mode, scan: ScanArgs, env: &Arc<dyn Environment>, console: &mut Console) -> Exit {
+    let channel = match mode {
+        Mode::Hash => "hash",
+        Mode::Upload => "upload",
+    };
+    let options = scan.collect_options();
+    let selection = match env.instances().join(channel, scan.paths) {
+        Joined::Forwarded => return Exit::Clean,
+        Joined::First(paths) => paths,
+    };
     let start = Start {
         env: Arc::clone(env),
         mode,
-        options: scan.collect_options(),
-        selection: scan.paths,
+        options,
+        selection,
         rate: scan.rate,
         lang: scan.lang.unwrap_or_else(Lang::detect),
     };
@@ -620,14 +717,88 @@ mod tests {
         assert_eq!(windows[0].mode, Mode::Hash);
         assert_eq!(windows[0].lang, Lang::De);
         assert_eq!(windows[0].rate.get(), 9);
-        assert_eq!(windows[0].selection, [Path::new("a")]);
+        assert_eq!(
+            windows[0].selection,
+            [Path::new("a"), Path::new("from another instance")]
+        );
         assert_eq!(windows[1].mode, Mode::Upload);
         assert_eq!(windows[1].lang, Lang::detect());
         assert!(!windows[1].options.recursive);
-        assert_eq!(windows[1].selection.len(), 2);
+        assert_eq!(windows[1].selection.len(), 3);
         assert_eq!(windows.len(), 2);
+        assert_eq!(fake.channels(), ["hash", "upload"]);
         // Nothing was looked up on the command line.
         assert_eq!(fake.calls(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn later_instances_open_no_window() {
+        let fake = Fake::new();
+        fake.forward();
+        assert_eq!(
+            fake.run(&["upload", "--gui", "a"], ""),
+            (Exit::Clean, String::new(), String::new())
+        );
+        assert_eq!(fake.windows.lock().unwrap().len(), 0);
+    }
+
+    #[test]
+    fn install_and_uninstall_the_menu() {
+        let fake = Fake::new();
+        assert_eq!(
+            fake.run(&["install", "--lang", "de"], ""),
+            (Exit::Clean, "created a\ncreated b\n".into(), String::new())
+        );
+        assert_eq!(
+            fake.run(&["install", "--lang", "en"], ""),
+            (Exit::Clean, "created a\ncreated b\n".into(), String::new())
+        );
+        assert_eq!(
+            fake.run(&["uninstall"], ""),
+            (Exit::Clean, "removed a\n".into(), String::new())
+        );
+        assert_eq!(
+            fake.run(&["uninstall"], ""),
+            (Exit::Clean, "nothing to change\n".into(), String::new())
+        );
+        assert_eq!(
+            fake.menu_log(),
+            [
+                "install /opt/vt-scan/vt-scan | Mit VirusTotal prüfen (Hash) | Zu VirusTotal hochladen",
+                "install /opt/vt-scan/vt-scan | Check with VirusTotal (hash) | Upload to VirusTotal",
+                "uninstall",
+                "uninstall",
+            ]
+        );
+        // The language of the system by default.
+        assert_eq!(fake.run(&["install"], "").0, Exit::Clean);
+    }
+
+    #[test]
+    fn menu_errors() {
+        let mut fake = Fake::unshared();
+        fake.menus = None;
+        let fake = Arc::new(fake);
+        let error = "error: no supported file manager found (Nautilus or COSMIC Files)\n";
+        assert_eq!(
+            fake.run(&["install"], ""),
+            (Exit::Error, String::new(), error.into())
+        );
+        assert_eq!(
+            fake.run(&["uninstall"], ""),
+            (Exit::Error, String::new(), error.into())
+        );
+        let mut fake = Fake::unshared();
+        fake.exe = None;
+        let fake = Arc::new(fake);
+        assert_eq!(
+            fake.run(&["install"], ""),
+            (
+                Exit::Error,
+                String::new(),
+                "error: cannot find the program: no /proc\n".into()
+            )
+        );
     }
 
     #[test]
@@ -649,5 +820,8 @@ mod tests {
         assert!(system.clock().now() >= before);
         assert!(system.file_system().metadata(Path::new(".")).is_ok());
         drop(system.api(ApiKey::new("key").unwrap()));
+        drop(system.menus());
+        drop(system.instances());
+        assert!(system.current_exe().is_ok());
     }
 }

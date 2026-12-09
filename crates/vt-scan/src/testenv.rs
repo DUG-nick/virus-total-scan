@@ -3,7 +3,8 @@
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::fs;
-use std::path::Path;
+use std::io;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -16,6 +17,8 @@ use vt_core::model::{AnalysisId, AnalysisStatus, Stats};
 use vt_core::scan::{ApiError, VirusTotal};
 use vt_core::time::{CancelToken, Cancelled, Clock};
 use vt_integration::credentials::{ACCOUNT, CredentialError, KeyStore, SERVICE};
+use vt_integration::instance::{Instances, Joined};
+use vt_integration::menu::{Menu, MenuError, Menus};
 
 use crate::app::{Environment, run};
 use crate::console::tests::console;
@@ -90,6 +93,50 @@ impl Clock for Jumping {
     }
 }
 
+/// Records the changes of the context menu.
+#[derive(Clone, Default)]
+pub struct FakeMenus {
+    log: Arc<Mutex<Vec<String>>>,
+}
+
+impl Menus for FakeMenus {
+    fn install(&self, menu: &Menu) -> Result<Vec<String>, MenuError> {
+        self.log.lock().unwrap().push(format!(
+            "install {} | {} | {}",
+            menu.exe.display(),
+            menu.labels.hash,
+            menu.labels.upload
+        ));
+        Ok(vec!["created a".into(), "created b".into()])
+    }
+
+    fn uninstall(&self) -> Result<Vec<String>, MenuError> {
+        let mut log = self.log.lock().unwrap();
+        // Something to remove the first time only.
+        let first = !log.contains(&"uninstall".to_owned());
+        log.push("uninstall".into());
+        Ok(first.then(|| "removed a".to_owned()).into_iter().collect())
+    }
+}
+
+/// Hands the paths over if told to, and records the channels.
+#[derive(Clone, Default)]
+pub struct FakeInstances {
+    forward: Arc<AtomicBool>,
+    channels: Arc<Mutex<Vec<String>>>,
+}
+
+impl Instances for FakeInstances {
+    fn join(&self, channel: &str, mut paths: Vec<PathBuf>) -> Joined {
+        self.channels.lock().unwrap().push(channel.to_owned());
+        if self.forward.load(Ordering::SeqCst) {
+            return Joined::Forwarded;
+        }
+        paths.push("from another instance".into());
+        Joined::First(paths)
+    }
+}
+
 /// Records the windows that would have been shown.
 pub struct Fake {
     store: Option<Arc<mock::Store>>,
@@ -101,6 +148,11 @@ pub struct Fake {
     pub windows: Mutex<Vec<Start>>,
     /// Error returned when showing a window.
     pub window_error: Option<String>,
+    /// The context menu; `None` if there is none.
+    pub menus: Option<FakeMenus>,
+    pub instances: FakeInstances,
+    /// The program; `None` if it cannot be found.
+    pub exe: Option<PathBuf>,
 }
 
 impl Fake {
@@ -116,6 +168,9 @@ impl Fake {
             dir: tempfile::tempdir().unwrap(),
             windows: Mutex::new(Vec::new()),
             window_error: None,
+            menus: Some(FakeMenus::default()),
+            instances: FakeInstances::default(),
+            exe: Some(PathBuf::from("/opt/vt-scan/vt-scan")),
         }
     }
 
@@ -169,6 +224,21 @@ impl Fake {
             .insert(Sha256::of_bytes(content.as_bytes()), report);
     }
 
+    /// What happened to the context menu.
+    pub fn menu_log(&self) -> Vec<String> {
+        self.menus.as_ref().unwrap().log.lock().unwrap().clone()
+    }
+
+    /// The channels joined.
+    pub fn channels(&self) -> Vec<String> {
+        self.instances.channels.lock().unwrap().clone()
+    }
+
+    /// Makes the next instances hand their paths over.
+    pub fn forward(&self) {
+        self.instances.forward.store(true, Ordering::SeqCst);
+    }
+
     pub fn calls(&self) -> Vec<String> {
         self.api.calls.lock().unwrap().clone()
     }
@@ -220,5 +290,20 @@ impl Environment for Fake {
     fn show_window(&self, start: Start) -> Result<(), String> {
         self.windows.lock().unwrap().push(start);
         self.window_error.clone().map_or(Ok(()), Err)
+    }
+
+    fn menus(&self) -> Result<Box<dyn Menus>, MenuError> {
+        self.menus
+            .clone()
+            .map(|menus| Box::new(menus) as Box<dyn Menus>)
+            .ok_or(MenuError::NoFileManager)
+    }
+
+    fn instances(&self) -> Box<dyn Instances> {
+        Box::new(self.instances.clone())
+    }
+
+    fn current_exe(&self) -> io::Result<PathBuf> {
+        self.exe.clone().ok_or_else(|| io::Error::other("no /proc"))
     }
 }

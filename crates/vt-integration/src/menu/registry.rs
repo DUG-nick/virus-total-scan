@@ -20,10 +20,6 @@ pub struct Registry {
     base: String,
 }
 
-#[expect(
-    clippy::needless_pass_by_value,
-    reason = "used with map_err, which passes the error by value"
-)]
 fn refused(error: impl Display) -> MenuError {
     MenuError::Registry(error.to_string())
 }
