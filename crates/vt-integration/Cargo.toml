@@ -9,6 +9,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+interprocess = "2.4.11"
 keyring-core = "1.1.0"
 thiserror = "2.0.21"
 vt-api = { version = "0.1.0", path = "../vt-api" }
@@ -18,6 +19,13 @@ workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-native-keyring-store = "1.1.0"
+windows-registry = "0.101.0"
 
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+ron = "0.12.3"
+serde = { version = "1.0.230", features = ["derive"] }
 zbus-secret-service-keyring-store = { version = "1.0.1", features = ["crypto-rust"] }
+
+[dev-dependencies]
+shlex = "2.0.1"
+tempfile = "3.27.0"
