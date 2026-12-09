@@ -1,0 +1,8 @@
+# Mutation testing runs on Linux.
+exclude_re = [
+    # Platform shim for Windows file attributes. The Windows variant is not
+    # compiled on Linux, and on Linux the constant 0 has no observable effect
+    # beyond what `is_hidden` tests already pin down. The Windows variant is
+    # exercised by `real_hidden_attribute` on the Windows CI runner.
+    "replace attributes -> u32",
+]

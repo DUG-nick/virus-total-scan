@@ -5,6 +5,9 @@
 
 #![cfg_attr(coverage_nightly, feature(coverage_attribute))]
 
+pub mod collect;
 pub mod hash;
+pub mod model;
+pub mod time;
 
 pub use hash::{ParseDigestError, Sha256};
