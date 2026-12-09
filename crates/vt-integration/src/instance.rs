@@ -455,6 +455,22 @@ mod tests {
     }
 
     #[test]
+    fn a_name_that_cannot_be_bound() {
+        let sockets = LocalSockets::new(
+            "x".repeat(300).into(),
+            Duration::ZERO,
+            Duration::ZERO,
+            Duration::ZERO,
+        );
+        assert_eq!(
+            sockets.join("hash", paths(&["a"])),
+            Joined::First(paths(&["a"]))
+        );
+    }
+
+    // Windows named pipes have no timeouts: the client would wait forever.
+    #[cfg(unix)]
+    #[test]
     fn an_unresponsive_instance_is_given_up() {
         let place = place();
         let sockets = sockets(&place, 10, 10);
