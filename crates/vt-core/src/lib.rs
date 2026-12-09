@@ -8,6 +8,7 @@
 pub mod collect;
 pub mod hash;
 pub mod model;
+pub mod scan;
 pub mod time;
 
 pub use hash::{ParseDigestError, Sha256};

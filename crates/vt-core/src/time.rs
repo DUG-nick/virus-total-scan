@@ -177,6 +177,8 @@ pub(crate) mod tests {
         }
 
         fn sleep(&self, duration: Duration, cancel: &CancelToken) -> Result<(), Cancelled> {
+            // A zero wait would make a retry loop spin forever.
+            assert!(!duration.is_zero(), "zero sleep");
             cancel.check()?;
             self.sleeps.borrow_mut().push(duration);
             self.advance(duration);
