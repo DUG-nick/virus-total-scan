@@ -23,6 +23,12 @@ allow = [
     "MPL-2.0",
     # Mozilla CA certificate data (webpki-roots)
     "CDLA-Permissive-2.0",
+    # Boost licence: permissive (clipboard access on Windows)
+    "BSL-1.0",
+    # Fonts embedded in the window (egui default fonts). They apply to the
+    # fonts only; the notices ship with the installers.
+    "OFL-1.1",
+    "Ubuntu-font-1.0",
 ]
 
 [bans]

@@ -6,6 +6,8 @@ use std::path::PathBuf;
 use clap::{Args, Parser, Subcommand};
 use vt_core::collect::CollectOptions;
 
+use crate::i18n::Lang;
+
 /// Check files with `VirusTotal`.
 ///
 /// Exit codes: 0 nothing detected, 1 detections found, 2 error,
@@ -67,6 +69,10 @@ pub enum KeyAction {
 
 /// Paths and how to expand directories.
 #[derive(Debug, PartialEq, Eq, Args)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent command-line flags"
+)]
 pub struct ScanArgs {
     /// Files and directories to check.
     #[arg(required = true)]
@@ -89,6 +95,12 @@ pub struct ScanArgs {
     /// Requests per minute the API key allows (4 for the public API).
     #[arg(long, default_value = "4")]
     pub rate: NonZeroUsize,
+    /// Show a window instead of writing to the terminal.
+    #[arg(long)]
+    pub gui: bool,
+    /// Language of the window; the language of the system by default.
+    #[arg(long, value_enum)]
+    pub lang: Option<Lang>,
 }
 
 impl Command {
@@ -138,6 +150,17 @@ mod tests {
         assert_eq!(scan.paths, [PathBuf::from("a"), PathBuf::from("b")]);
         assert_eq!(scan.rate.get(), 4);
         assert_eq!(scan.collect_options(), CollectOptions::default());
+        assert!(!scan.gui);
+        assert_eq!(scan.lang, None);
+    }
+
+    #[test]
+    fn window_options() {
+        let cli = parse(&["upload", "--gui", "--lang", "de", "f"]).unwrap();
+        let scan = cli.command.scan_args().unwrap();
+        assert!(scan.gui);
+        assert_eq!(scan.lang, Some(Lang::De));
+        assert!(parse(&["hash", "--lang", "fr", "f"]).is_err());
     }
 
     #[test]

@@ -10,7 +10,14 @@ publish.workspace = true
 
 [dependencies]
 clap = { version = "4.6.10", features = ["derive"] }
+eframe = "0.38.0"
+# The status symbols (✔ ✖ ⚠ …) are only in the emoji fonts.
+egui = { version = "0.38.0", default-features = false, features = ["monochrome_emoji_fonts"] }
+fluent-bundle = "0.16.0"
 rpassword = "7.5.5"
+serde_json = "1.0.157"
+sys-locale = "0.3.2"
+unic-langid = { version = "0.9.6", features = ["macros"] }
 vt-api = { version = "0.1.0", path = "../vt-api" }
 vt-core = { version = "0.1.0", path = "../vt-core" }
 vt-integration = { version = "0.1.0", path = "../vt-integration" }
@@ -19,5 +26,7 @@ vt-integration = { version = "0.1.0", path = "../vt-integration" }
 workspace = true
 
 [dev-dependencies]
+egui_kittest = { version = "0.38.0", features = ["eframe"] }
+fluent-syntax = "0.12"
 keyring-core = "1.1.0"
 tempfile = "3.27.0"

@@ -1,7 +1,7 @@
 //! The commands.
 
-use std::collections::HashMap;
 use std::ffi::OsString;
+use std::sync::Arc;
 
 use clap::Parser;
 use vt_api::{ApiKey, Client};
@@ -12,10 +12,14 @@ use vt_integration::credentials::{CredentialError, KeyStore};
 
 use crate::cli::{Cli, Command, KeyAction, ScanArgs};
 use crate::console::{Console, say};
+use crate::gui::flow::Mode;
+use crate::gui::{App, Start, native_options};
+use crate::i18n::Lang;
 use crate::output::{Exit, write_collection_notes, write_progress, write_report};
 
-/// Everything the commands need from the outside world.
-pub trait Environment {
+/// Everything the commands need from the outside world. Shared with the
+/// background threads of the window.
+pub trait Environment: Send + Sync {
     /// The store holding the API key.
     ///
     /// # Errors
@@ -31,6 +35,19 @@ pub trait Environment {
 
     /// The file system to read the selection from.
     fn file_system(&self) -> &dyn FileSystem;
+
+    /// Shows the window and returns when the user closed it.
+    ///
+    /// # Errors
+    ///
+    /// Returns a message if the window cannot be opened.
+    fn show_window(&self, start: Start) -> Result<(), String>;
+}
+
+impl std::fmt::Debug for dyn Environment {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Environment")
+    }
 }
 
 /// The real environment.
@@ -56,10 +73,21 @@ impl Environment for System {
     fn file_system(&self) -> &dyn FileSystem {
         &self.file_system
     }
+
+    // Opens a real window; tested through `App` and `native_options`.
+    #[cfg_attr(coverage_nightly, coverage(off))]
+    fn show_window(&self, start: Start) -> Result<(), String> {
+        eframe::run_native(
+            "vt-scan",
+            native_options(),
+            Box::new(|cc| Ok(Box::new(App::new(start, &cc.egui_ctx)))),
+        )
+        .map_err(|error| error.to_string())
+    }
 }
 
 /// Runs the program with the given arguments, including the program name.
-pub fn run(args: Vec<OsString>, env: &dyn Environment, console: &mut Console) -> Exit {
+pub fn run(args: Vec<OsString>, env: &Arc<dyn Environment>, console: &mut Console) -> Exit {
     let cli = match Cli::try_parse_from(args) {
         Ok(cli) => cli,
         Err(error) => {
@@ -74,13 +102,38 @@ pub fn run(args: Vec<OsString>, env: &dyn Environment, console: &mut Console) ->
         }
     };
     match cli.command {
-        Command::Key { action } => key(action, env, console),
-        Command::Hash(scan) => scan_files(&scan, None, env, console),
+        Command::Key { action } => key(action, env.as_ref(), console),
+        Command::Hash(scan) if scan.gui => window(Mode::Hash, scan, env, console),
+        Command::Upload { scan, .. } if scan.gui => window(Mode::Upload, scan, env, console),
+        Command::Hash(scan) => scan_files(&scan, None, env.as_ref(), console),
         Command::Upload {
             scan,
             yes,
             always_upload,
-        } => scan_files(&scan, Some(UploadMode { yes, always_upload }), env, console),
+        } => scan_files(
+            &scan,
+            Some(UploadMode { yes, always_upload }),
+            env.as_ref(),
+            console,
+        ),
+    }
+}
+
+fn window(mode: Mode, scan: ScanArgs, env: &Arc<dyn Environment>, console: &mut Console) -> Exit {
+    let start = Start {
+        env: Arc::clone(env),
+        mode,
+        options: scan.collect_options(),
+        selection: scan.paths,
+        rate: scan.rate,
+        lang: scan.lang.unwrap_or_else(Lang::detect),
+    };
+    match env.show_window(start) {
+        Ok(()) => Exit::Clean,
+        Err(error) => {
+            say!(console.err, "error: {error}");
+            Exit::Error
+        }
     }
 }
 
@@ -209,7 +262,7 @@ fn upload_files(
     let uploaded = scanner.upload(&candidates, &UploadConsent::given_by_user(), &mut |event| {
         write_progress(&mut console.err, event);
     });
-    merge(base, uploaded)
+    base.merge(uploaded)
 }
 
 fn not_checked(file: &FileEntry) -> FileResult {
@@ -247,180 +300,13 @@ fn confirm_upload(files: &[FileEntry], yes: bool, console: &mut Console) -> bool
         .is_some_and(|answer| matches!(answer.trim().to_lowercase().as_str(), "y" | "yes"))
 }
 
-/// Replaces the results in `base` with those of the upload.
-fn merge(mut base: Report, uploaded: Report) -> Report {
-    let mut by_path: HashMap<_, _> = uploaded
-        .results
-        .into_iter()
-        .map(|result| (result.path.clone(), result))
-        .collect();
-    for slot in &mut base.results {
-        if let Some(result) = by_path.remove(&slot.path) {
-            *slot = result;
-        }
-    }
-    // `base` is never stopped here: a stopped lookup returns early.
-    base.stopped = uploaded.stopped;
-    base
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::console::tests::{Buffer, console};
-    use keyring_core::{Entry, mock};
-    use std::cell::{Cell, RefCell};
-    use std::fs;
+    use crate::console::tests::Buffer;
+    use crate::testenv::{BAD, CLEAN, Fake};
     use std::path::Path;
-    use std::rc::Rc;
-    use std::sync::Arc;
-    use std::time::{Duration, Instant};
-    use vt_core::Sha256;
-    use vt_core::model::{AnalysisId, AnalysisStatus, Stats};
     use vt_core::scan::ApiError;
-    use vt_core::time::Cancelled;
-    use vt_integration::credentials::{ACCOUNT, SERVICE};
-
-    const CLEAN: Stats = Stats {
-        malicious: 0,
-        suspicious: 0,
-        undetected: 60,
-        harmless: 10,
-    };
-    const BAD: Stats = Stats {
-        malicious: 4,
-        ..CLEAN
-    };
-
-    /// Scripted API: answers by file content.
-    #[derive(Default)]
-    struct FakeApi {
-        reports: HashMap<Sha256, Result<Option<Stats>, ApiError>>,
-        calls: RefCell<Vec<String>>,
-    }
-
-    struct Shared(Rc<FakeApi>);
-
-    impl VirusTotal for Shared {
-        fn file_report(&self, sha256: &Sha256) -> Result<Option<Stats>, ApiError> {
-            self.0.calls.borrow_mut().push("report".into());
-            self.0.reports.get(sha256).cloned().unwrap_or(Ok(None))
-        }
-
-        fn upload(&self, path: &Path) -> Result<AnalysisId, ApiError> {
-            let name = path.file_name().unwrap().to_string_lossy().into_owned();
-            self.0.calls.borrow_mut().push(format!("upload {name}"));
-            Ok(AnalysisId(name))
-        }
-
-        fn analysis(&self, id: &AnalysisId) -> Result<AnalysisStatus, ApiError> {
-            let stats = if id.0.starts_with("bad") { BAD } else { CLEAN };
-            Ok(AnalysisStatus::Completed(stats))
-        }
-    }
-
-    /// A clock that jumps instead of sleeping.
-    struct Jumping(Cell<Instant>);
-
-    impl Clock for Jumping {
-        fn now(&self) -> Instant {
-            self.0.get()
-        }
-
-        fn sleep(&self, duration: Duration, _: &CancelToken) -> Result<(), Cancelled> {
-            self.0.set(self.0.get() + duration);
-            Ok(())
-        }
-    }
-
-    struct Fake {
-        store: Option<Arc<mock::Store>>,
-        api: Rc<FakeApi>,
-        clock: Jumping,
-        file_system: StdFileSystem,
-        dir: tempfile::TempDir,
-    }
-
-    impl Fake {
-        fn new() -> Self {
-            Self {
-                store: Some(mock::Store::new().unwrap()),
-                api: Rc::new(FakeApi::default()),
-                clock: Jumping(Cell::new(Instant::now())),
-                file_system: StdFileSystem,
-                dir: tempfile::tempdir().unwrap(),
-            }
-        }
-
-        /// With an API key stored.
-        fn with_key() -> Self {
-            let fake = Self::new();
-            fake.key_store()
-                .unwrap()
-                .save(&ApiKey::new("key").unwrap())
-                .unwrap();
-            fake
-        }
-
-        fn file(&self, name: &str, content: &str) -> String {
-            let path = self.dir.path().join(name);
-            fs::write(&path, content).unwrap();
-            path.to_str().unwrap().to_owned()
-        }
-
-        fn report(&mut self, content: &str, report: Result<Option<Stats>, ApiError>) {
-            Rc::get_mut(&mut self.api)
-                .unwrap()
-                .reports
-                .insert(Sha256::of_bytes(content.as_bytes()), report);
-        }
-
-        fn calls(&self) -> Vec<String> {
-            self.api.calls.borrow().clone()
-        }
-
-        /// Makes the next operation on the stored key fail.
-        fn fail_next_store_operation(&self) {
-            let store: Arc<keyring_core::CredentialStore> = self.store.clone().unwrap();
-            let entry = Entry::new_in_store(&store, SERVICE, ACCOUNT).unwrap();
-            let cred: &mock::Cred = entry.as_any().downcast_ref().unwrap();
-            cred.set_error(keyring_core::Error::NoStorageAccess(Box::new(
-                std::io::Error::other("locked"),
-            )));
-        }
-
-        fn run(&self, args: &[&str], input: &str) -> (Exit, String, String) {
-            let (mut console, out, err) = console(input);
-            let args = std::iter::once("vt-scan")
-                .chain(args.iter().copied())
-                .map(OsString::from)
-                .collect();
-            let exit = run(args, self, &mut console);
-            (exit, out.text(), err.text())
-        }
-    }
-
-    impl Environment for Fake {
-        fn key_store(&self) -> Result<KeyStore, CredentialError> {
-            self.store
-                .clone()
-                .map(|store| KeyStore::with_store(store))
-                .ok_or_else(|| CredentialError::Unavailable("no secret service".into()))
-        }
-
-        fn api(&self, key: ApiKey) -> Box<dyn VirusTotal> {
-            assert_eq!(key.expose(), "key");
-            Box::new(Shared(self.api.clone()))
-        }
-
-        fn clock(&self) -> &dyn Clock {
-            &self.clock
-        }
-
-        fn file_system(&self) -> &dyn FileSystem {
-            &self.file_system
-        }
-    }
 
     #[test]
     fn help_version_and_usage_errors() {
@@ -503,10 +389,7 @@ mod tests {
             );
         }
 
-        let no_store = Fake {
-            store: None,
-            ..Fake::new()
-        };
+        let no_store = Fake::without_store();
         assert_eq!(
             no_store.run(&["key", "status"], ""),
             (
@@ -543,10 +426,7 @@ mod tests {
             "error: no API key is stored; run `vt-scan key set` first\n"
         );
 
-        let no_store = Fake {
-            store: None,
-            ..Fake::new()
-        };
+        let no_store = Fake::without_store();
         let (exit, _, err) = no_store.run(&["upload", "x"], "");
         assert_eq!(exit, Exit::Error);
         assert!(err.contains("no secret service"), "{err}");
@@ -554,7 +434,7 @@ mod tests {
 
     #[test]
     fn hash_reports_and_exit_codes() {
-        let mut fake = Fake::with_key();
+        let fake = Fake::with_key();
         fake.report("evil", Ok(Some(BAD)));
         fake.report("fine", Ok(Some(CLEAN)));
         let bad = fake.file("a.exe", "evil");
@@ -617,7 +497,7 @@ mod tests {
 
     #[test]
     fn hash_stops_on_quota() {
-        let mut fake = Fake::with_key();
+        let fake = Fake::with_key();
         fake.report("1", Err(ApiError::QuotaExceeded));
         let first = fake.file("1", "1");
         let second = fake.file("2", "2");
@@ -628,7 +508,7 @@ mod tests {
 
     #[test]
     fn upload_after_confirmation() {
-        let mut fake = Fake::with_key();
+        let fake = Fake::with_key();
         fake.report("fine", Ok(Some(CLEAN)));
         let known = fake.file("known.txt", "fine");
         let new = fake.file("bad-new.exe", "new");
@@ -683,7 +563,7 @@ mod tests {
 
     #[test]
     fn upload_with_yes_and_always_upload() {
-        let mut fake = Fake::with_key();
+        let fake = Fake::with_key();
         fake.report("fine", Ok(Some(CLEAN)));
         let known = fake.file("known.txt", "fine");
         let (exit, _, err) = fake.run(&["upload", "--yes", "--always-upload", &known], "");
@@ -707,7 +587,7 @@ mod tests {
 
     #[test]
     fn upload_skips_confirmation_when_nothing_is_new() {
-        let mut fake = Fake::with_key();
+        let fake = Fake::with_key();
         fake.report("fine", Ok(Some(CLEAN)));
         let known = fake.file("known.txt", "fine");
         let (exit, _, err) = fake.run(&["upload", &known], "");
@@ -717,7 +597,7 @@ mod tests {
 
     #[test]
     fn upload_stops_when_the_lookup_stopped() {
-        let mut fake = Fake::with_key();
+        let fake = Fake::with_key();
         fake.report("x", Err(ApiError::Unauthorized));
         let file = fake.file("f", "x");
         let (exit, _, err) = fake.run(&["upload", &file], "yes\n");
@@ -726,33 +606,38 @@ mod tests {
     }
 
     #[test]
-    fn merge_keeps_order_and_untouched_results() {
-        let result = |path: &str, outcome| FileResult {
-            path: path.into(),
-            size: 0,
-            sha256: None,
-            outcome,
-        };
-        let base = Report {
-            results: vec![
-                result("a", Outcome::Found(CLEAN)),
-                result("b", Outcome::Unknown),
-            ],
-            stopped: None,
-        };
-        let uploaded = Report {
-            results: vec![result("b", Outcome::Found(BAD))],
-            stopped: Some(StopReason::Cancelled),
-        };
+    fn gui_opens_a_window() {
+        let fake = Fake::new();
         assert_eq!(
-            merge(base, uploaded),
-            Report {
-                results: vec![
-                    result("a", Outcome::Found(CLEAN)),
-                    result("b", Outcome::Found(BAD))
-                ],
-                stopped: Some(StopReason::Cancelled),
-            }
+            fake.run(&["hash", "--gui", "--lang", "de", "--rate", "9", "a"], ""),
+            (Exit::Clean, String::new(), String::new())
+        );
+        assert_eq!(
+            fake.run(&["upload", "--gui", "--no-recursive", "b", "c"], ""),
+            (Exit::Clean, String::new(), String::new())
+        );
+        let windows = fake.windows.lock().unwrap();
+        assert_eq!(windows[0].mode, Mode::Hash);
+        assert_eq!(windows[0].lang, Lang::De);
+        assert_eq!(windows[0].rate.get(), 9);
+        assert_eq!(windows[0].selection, [Path::new("a")]);
+        assert_eq!(windows[1].mode, Mode::Upload);
+        assert_eq!(windows[1].lang, Lang::detect());
+        assert!(!windows[1].options.recursive);
+        assert_eq!(windows[1].selection.len(), 2);
+        assert_eq!(windows.len(), 2);
+        // Nothing was looked up on the command line.
+        assert_eq!(fake.calls(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn gui_reports_window_errors() {
+        let mut fake = Fake::unshared();
+        fake.window_error = Some("no display".into());
+        let fake = Arc::new(fake);
+        assert_eq!(
+            fake.run(&["hash", "--gui", "a"], ""),
+            (Exit::Error, String::new(), "error: no display\n".into())
         );
     }
 

@@ -12,4 +12,7 @@ exclude_re = [
     # Reads the API key from the terminal without echo; needs an interactive
     # terminal. The surrounding logic is tested with a substitute reader.
     "replace prompt_hidden -> ",
+    # Opens a real window and blocks until it is closed. The application it
+    # shows is tested headless through `App` (egui_kittest).
+    "replace <impl Environment for System>::show_window -> ",
 ]

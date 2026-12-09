@@ -145,6 +145,24 @@ impl Report {
             })
             .collect()
     }
+
+    /// Replaces results with those of `uploaded`, matched by path, and takes
+    /// over its stop reason.
+    #[must_use]
+    pub fn merge(mut self, uploaded: Self) -> Self {
+        let mut by_path: HashMap<_, _> = uploaded
+            .results
+            .into_iter()
+            .map(|result| (result.path.clone(), result))
+            .collect();
+        for slot in &mut self.results {
+            if let Some(result) = by_path.remove(&slot.path) {
+                *slot = result;
+            }
+        }
+        self.stopped = uploaded.stopped;
+        self
+    }
 }
 
 /// What the scanner is doing with a file.
@@ -272,6 +290,13 @@ impl<'a> Scanner<'a> {
         self.poll_interval = interval;
         self.max_polls = max_polls;
         self
+    }
+
+    /// Ends the scanner and returns its rate limiter, which remembers the
+    /// recent requests, for the next scanner.
+    #[must_use]
+    pub fn into_limiter(self) -> RateLimiter {
+        self.limiter
     }
 
     /// Looks up the reports of `files` by hash. Nothing is uploaded.
@@ -649,6 +674,16 @@ mod tests {
     }
 
     #[test]
+    fn the_limiter_carries_over_to_the_next_scanner() {
+        let fx = Fixture::new();
+        let api = FakeApi::default();
+        let mut scanner = fx.scanner(&api, 2);
+        let _ = scanner.lookup(&[fx.file("a", "1"), fx.file("b", "2")], &mut |_| {});
+        let mut limiter = scanner.into_limiter();
+        assert!(limiter.try_acquire(fx.clock.now()).is_err());
+    }
+
+    #[test]
     fn fatal_errors_stop_the_scan() {
         let fx = Fixture::new();
         let mut api = FakeApi::default();
@@ -978,5 +1013,36 @@ mod tests {
             assert_eq!(error.is_fatal(), fatal, "{error:?}");
             assert_eq!(error.to_string(), message);
         }
+    }
+
+    #[test]
+    fn merge_keeps_order_and_untouched_results() {
+        let result = |path: &str, outcome| FileResult {
+            path: path.into(),
+            size: 0,
+            sha256: None,
+            outcome,
+        };
+        let base = Report {
+            results: vec![
+                result("a", Outcome::Found(CLEAN)),
+                result("b", Outcome::Unknown),
+            ],
+            stopped: None,
+        };
+        let uploaded = Report {
+            results: vec![result("b", Outcome::Found(BAD))],
+            stopped: Some(StopReason::Cancelled),
+        };
+        assert_eq!(
+            base.merge(uploaded),
+            Report {
+                results: vec![
+                    result("a", Outcome::Found(CLEAN)),
+                    result("b", Outcome::Found(BAD))
+                ],
+                stopped: Some(StopReason::Cancelled),
+            }
+        );
     }
 }

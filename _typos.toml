@@ -1,3 +1,10 @@
 [files]
 # German prose and translations are not checked by the English dictionary.
-extend-exclude = ["docs/*.md", "README.md", "**/locales/de/**", "fuzz/seeds/**"]
+extend-exclude = [
+    "crates/vt-scan/locales/de.ftl","docs/*.md", "README.md", "**/locales/de.ftl", "fuzz/seeds/**"]
+
+[default.extend-words]
+# German words in the texts that tests click on.
+Als = "Als"
+Alle = "Alle"
+ist = "ist"

@@ -6,4 +6,10 @@
 pub mod app;
 pub mod cli;
 pub mod console;
+pub mod export;
+pub mod gui;
+pub mod i18n;
 pub mod output;
+pub mod status;
+#[cfg(test)]
+pub(crate) mod testenv;

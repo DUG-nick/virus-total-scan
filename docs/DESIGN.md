@@ -1,6 +1,6 @@
 # vt-scan – Design
 
-Stand: 2026-12-09 · Status: Entwurf
+Stand: 2026-12-09 · Status: M2 umgesetzt
 
 ## 1. Ziel
 
@@ -66,8 +66,9 @@ Ordner (oder eine Auswahl, die Ordner enthält) führen durch einen Assistenten:
    Start oder Zurück.
 3. **Hash-Phase**: Fortschritt pro Datei, Abbrechen jederzeit möglich, Zwischenergebnisse
    bleiben erhalten.
-4. **Unbekannte Dateien**: Liste mit Checkboxen. Der Nutzer wählt, welche hochgeladen
-   werden – oder keine. Danach Bestätigungsdialog (2.2).
+4. **Unbekannte Dateien**: Liste mit Checkboxen, darüber der Datenschutzhinweis (2.2).
+   Der Nutzer wählt, welche hochgeladen werden – oder keine. Der Knopf
+   „N Dateien hochladen“ ist die Bestätigung; ein zweiter Dialog entfällt.
 5. **Upload-Phase**: Fortschritt, Abbrechen.
 6. **Ergebnis**: siehe 3.3.
 
@@ -82,7 +83,7 @@ Ein natives Fenster (egui/eframe):
 - Tabelle: Datei, Status, Erkennungen (z. B. `3 / 72`), Link zur VirusTotal-Seite.
 - Status: sauber · verdächtig · bösartig · unbekannt · übersprungen · Fehler – farbig und
   mit Symbol (nicht nur Farbe, wegen Barrierefreiheit).
-- Filter „nur Auffällige“, Export als CSV/JSON.
+- Filter „nur Auffällige“, Export als CSV/JSON (in die Zwischenablage).
 - Optional: Systembenachrichtigung am Ende, wenn das Fenster nicht im Vordergrund ist.
 
 ### 3.4 Mehrfachauswahl und Einzelinstanz
@@ -187,7 +188,10 @@ begründet.
 `MIT OR Apache-2.0` (Rust-üblich). Beide Lizenzen: keine Gewährleistung, keine Haftung,
 private und kommerzielle Nutzung erlaubt, kein Copyleft. `cargo-deny` lässt nur
 kompatible Lizenzen der Abhängigkeiten zu (MIT, Apache-2.0, BSD, ISC, Zlib, Unicode,
-MPL-2.0 nur als unveränderte Abhängigkeit). Hinweis „nicht mit VirusTotal verbunden“ und
+MPL-2.0 nur als unveränderte Abhängigkeit, BSL-1.0). Die eingebetteten Schriften von egui
+stehen unter OFL-1.1 und der Ubuntu Font Licence; beide gelten nur für die Schriften und
+verlangen, ihre Lizenztexte mitzuliefern. Die Installer (M4) enthalten deshalb eine Datei
+mit den Lizenzhinweisen aller Abhängigkeiten. Hinweis „nicht mit VirusTotal verbunden“ und
 Verweis auf die VirusTotal-Nutzungsbedingungen im README.
 
 ## 8. Installer und Verteilung
@@ -231,6 +235,29 @@ Verweis auf die VirusTotal-Nutzungsbedingungen im README.
   und Hinweis „nicht mit VirusTotal verbunden“.
 - **Pop!_OS**: 22.04 (Nautilus) und 24.04+ (COSMIC Files) werden beide unterstützt.
   `vt-scan install` erkennt vorhandene Dateimanager und registriert sich in allen.
+
+- **Fenster (M2)**: `vt-scan hash|upload --gui [--lang de|en] <Pfade>`. egui/eframe
+  0.38 (wgpu); dafür steigt die MSRV auf Rust 1.95. Aufbau nach dem Muster
+  Ansicht → `Action` → `Flow` (reiner Zustandsautomat) → `Request` → Worker-Thread →
+  `Msg` → `Flow`. Der Worker teilt den Rate-Limiter zwischen Abfrage und Upload, damit
+  der Upload direkt nach der Abfrage das Limit einhält.
+- **Einzeldateien** werden ohne Assistent sofort geprüft; der Befehl „Hochladen“ führt
+  danach direkt zur Upload-Auswahl, „Hash“ zeigt das Ergebnis mit dem Angebot
+  „Unbekannte Dateien hochladen…“.
+- **Ergebnisliste**: auffälligste Dateien zuerst; Pfade relativ zum Ordner der Auswahl,
+  der volle Pfad erscheint beim Darüberfahren.
+- **Schrift**: Die Standardschrift von egui 0.38 enthält die Statussymbole (✔ ✖ ⚠ …)
+  nicht; das Feature `monochrome_emoji_fonts` bindet Noto Emoji ein. Fehlende Zeichen
+  lassen die Oberflächentests scheitern.
+- **Übersetzung**: Fluent (`locales/en.ftl`, `locales/de.ftl`). Tests prüfen, dass beide
+  Sprachen dieselben Texte haben, alle Texte fehlerfrei formatiert werden und jede im
+  Code verwendete Id existiert. Die Kommandozeile bleibt vorerst Englisch.
+- **Oberflächentests**: `egui_kittest` bedient das Fenster ohne Bildschirm über den
+  Barrierefreiheitsbaum (AccessKit), inklusive Worker-Threads und simulierter API.
+  Nur `System::show_window` (öffnet das echte Fenster) ist von Coverage und Mutanten
+  ausgenommen.
+- **Noch offen in der Oberfläche**: Systembenachrichtigung am Ende, Speichern statt
+  Kopieren beim Export, Einstellungen (Sprache, Rate) dauerhaft speichern.
 
 ## 11. Offene Punkte
 
