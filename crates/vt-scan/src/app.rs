@@ -822,6 +822,6 @@ mod tests {
         drop(system.api(ApiKey::new("key").unwrap()));
         drop(system.menus());
         drop(system.instances());
-        assert!(system.current_exe().is_ok());
+        assert!(system.current_exe().unwrap().is_absolute());
     }
 }

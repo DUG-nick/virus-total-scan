@@ -19,6 +19,19 @@ use std::time::{Duration, Instant};
 use interprocess::local_socket::prelude::*;
 use interprocess::local_socket::{ListenerNonblockingMode, ListenerOptions, Name};
 
+#[cfg(unix)]
+mod unix;
+#[cfg(unix)]
+pub use unix::scope;
+#[cfg(unix)]
+use unix::{path_bytes, path_from, socket_name};
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+pub use windows::scope;
+#[cfg(windows)]
+use windows::{path_bytes, path_from, socket_name};
+
 /// Start of every frame.
 pub const MAGIC: [u8; 4] = *b"VTS1";
 
@@ -206,75 +219,6 @@ pub fn from_scope(scope: Option<OsString>) -> Box<dyn Instances> {
     }
 }
 
-/// The private directory of the user's session, `XDG_RUNTIME_DIR`.
-#[cfg(unix)]
-#[must_use]
-pub fn scope(var: &dyn Fn(&str) -> Option<OsString>) -> Option<OsString> {
-    var("XDG_RUNTIME_DIR").filter(|dir| std::path::Path::new(dir).is_absolute())
-}
-
-/// The user, as `DOMAIN-USER`. Named pipes are visible to all users; the
-/// name only keeps the users apart.
-#[cfg(windows)]
-#[must_use]
-pub fn scope(var: &dyn Fn(&str) -> Option<OsString>) -> Option<OsString> {
-    let user = var("USERNAME")?;
-    let mut scope = var("USERDOMAIN").unwrap_or_default();
-    scope.push("-");
-    scope.push(user);
-    Some(scope)
-}
-
-#[cfg(unix)]
-fn socket_name(scope: &std::ffi::OsStr, channel: &str) -> io::Result<Name<'static>> {
-    use interprocess::local_socket::GenericFilePath;
-    std::path::Path::new(scope)
-        .join(format!("vt-scan-{channel}.sock"))
-        .to_fs_name::<GenericFilePath>()
-        .map(Name::into_owned)
-}
-
-#[cfg(windows)]
-fn socket_name(scope: &std::ffi::OsStr, channel: &str) -> io::Result<Name<'static>> {
-    use interprocess::local_socket::GenericNamespaced;
-    format!("vt-scan-{}-{channel}", scope.to_string_lossy())
-        .to_ns_name::<GenericNamespaced>()
-        .map(Name::into_owned)
-}
-
-#[cfg(unix)]
-fn path_bytes(path: &std::path::Path) -> Vec<u8> {
-    use std::os::unix::ffi::OsStrExt as _;
-    path.as_os_str().as_bytes().to_vec()
-}
-
-#[cfg(unix)]
-#[expect(
-    clippy::unnecessary_wraps,
-    reason = "same signature as on Windows, where it can fail"
-)]
-fn path_from(bytes: &[u8]) -> Option<PathBuf> {
-    use std::os::unix::ffi::OsStrExt as _;
-    Some(std::ffi::OsStr::from_bytes(bytes).into())
-}
-
-#[cfg(windows)]
-fn path_bytes(path: &std::path::Path) -> Vec<u8> {
-    use std::os::windows::ffi::OsStrExt as _;
-    path.as_os_str()
-        .encode_wide()
-        .flat_map(u16::to_le_bytes)
-        .collect()
-}
-
-#[cfg(windows)]
-fn path_from(bytes: &[u8]) -> Option<PathBuf> {
-    use std::os::windows::ffi::OsStringExt as _;
-    let (units, rest) = bytes.as_chunks::<2>();
-    let units: Vec<u16> = units.iter().map(|unit| u16::from_le_bytes(*unit)).collect();
-    rest.is_empty().then(|| OsString::from_wide(&units).into())
-}
-
 fn put_u32(frame: &mut Vec<u8>, value: usize) {
     frame.extend(u32::try_from(value).unwrap_or(u32::MAX).to_le_bytes());
 }
@@ -346,6 +290,30 @@ mod tests {
     }
 
     #[test]
+    fn the_largest_body() {
+        assert_eq!(MAX_BODY, 16_777_216);
+    }
+
+    /// Connects to the first instance once it listens.
+    fn connect_within(name: &Name<'_>, wait: Duration) -> Option<LocalSocketStream> {
+        let deadline = Instant::now() + wait;
+        loop {
+            match LocalSocketStream::connect(name.borrow()) {
+                Ok(stream) => return Some(stream),
+                Err(_) if Instant::now() > deadline => return None,
+                Err(_) => thread::sleep(POLL),
+            }
+        }
+    }
+
+    #[test]
+    fn connecting_gives_up() {
+        let place = place();
+        let name = sockets(&place, 0, 0).name("nobody").unwrap();
+        assert!(connect_within(&name, Duration::ZERO).is_none());
+    }
+
+    #[test]
     fn frames_roundtrip() {
         let paths = paths(&["a", "", "dir/ü file", "C:\\x"]);
         let frame = encode(&paths);
@@ -372,12 +340,6 @@ mod tests {
         assert_eq!(decode(&[]), None);
         // Bytes after the last path.
         assert_eq!(decode(&[0, 0, 0, 0, 7]), None);
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn odd_utf16_lengths_are_malformed() {
-        assert_eq!(decode(&[1, 0, 0, 0, 1, 0, 0, 0, b'a']), None);
     }
 
     #[test]
@@ -427,9 +389,7 @@ mod tests {
         };
         // Wait until the first one listens.
         let name = first.name("hash").unwrap();
-        while LocalSocketStream::connect(name.borrow()).is_err() {
-            thread::sleep(POLL);
-        }
+        assert!(connect_within(&name, Duration::from_secs(5)).is_some());
         assert_eq!(others.join("hash", paths(&["2"])), Joined::Forwarded);
         assert_eq!(others.join("hash", paths(&["3", "4"])), Joined::Forwarded);
         // Another channel has its own first instance.
@@ -474,12 +434,7 @@ mod tests {
             thread::spawn(move || first.join("hash", paths(&["1"])))
         };
         let name = first.name("hash").unwrap();
-        let mut stream = loop {
-            if let Ok(stream) = LocalSocketStream::connect(name.borrow()) {
-                break stream;
-            }
-            thread::sleep(POLL);
-        };
+        let mut stream = connect_within(&name, Duration::from_secs(5)).unwrap();
         // The probe connection above sent nothing; this one sends a frame
         // that is not one, the next one a frame with a broken body.
         stream.write_all(b"garbage!").unwrap();
@@ -519,60 +474,15 @@ mod tests {
         let path = std::path::Path::new(&place.scope).join("vt-scan-hash.sock");
         drop(std::os::unix::net::UnixListener::bind(&path).unwrap());
         assert!(path.exists());
-        let sockets = sockets(&place, 10, 10);
-        assert_eq!(
-            sockets.join("hash", paths(&["a"])),
-            Joined::First(paths(&["a"]))
-        );
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn unix_scope() {
-        assert_eq!(
-            scope(&|_| Some("/run/user/1000".into())),
-            Some("/run/user/1000".into())
-        );
-        assert_eq!(scope(&|_| Some("relative".into())), None);
-        assert_eq!(scope(&|_| None), None);
-        // A scope that cannot be a socket name.
-        let bad = LocalSockets::new(
-            "/nonexistent\0".into(),
-            Duration::ZERO,
-            Duration::ZERO,
-            Duration::ZERO,
-        );
-        assert_eq!(
-            bad.join("hash", paths(&["a"])),
-            Joined::First(paths(&["a"]))
-        );
-        let _ = LocalSockets::system();
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn windows_scope() {
-        let env = |name: &str| match name {
-            "USERNAME" => Some("nick".into()),
-            "USERDOMAIN" => Some("HOME".into()),
-            _ => None,
+        // The first instance replaces it and takes the paths of the next.
+        let first = sockets(&place, 1500, 10_000);
+        let leader = {
+            let first = Arc::clone(&first);
+            thread::spawn(move || first.join("hash", paths(&["a"])))
         };
-        assert_eq!(scope(&env), Some("HOME-nick".into()));
-        assert_eq!(
-            scope(&|name| (name == "USERNAME").then(|| "nick".into())),
-            Some("-nick".into())
-        );
-        assert_eq!(scope(&|_| None), None);
-        let bad = LocalSockets::new(
-            "a\0b".into(),
-            Duration::ZERO,
-            Duration::ZERO,
-            Duration::ZERO,
-        );
-        assert_eq!(
-            bad.join("hash", paths(&["a"])),
-            Joined::First(paths(&["a"]))
-        );
-        let _ = LocalSockets::system();
+        let name = first.name("hash").unwrap();
+        assert!(connect_within(&name, Duration::from_secs(5)).is_some());
+        assert_eq!(first.join("hash", paths(&["b"])), Joined::Forwarded);
+        assert_eq!(leader.join().unwrap(), Joined::First(paths(&["a", "b"])));
     }
 }

@@ -1,4 +1,14 @@
 # Mutation testing runs on Linux.
+
+# Code for other systems is not compiled on Linux, so every mutant there
+# would survive. The Windows files are covered by their tests on the Windows
+# CI runner (100 % branch coverage there as well).
+exclude_globs = [
+    "crates/vt-integration/src/instance/windows.rs",
+    "crates/vt-integration/src/menu/registry.rs",
+    "crates/vt-integration/src/menu/unsupported.rs",
+]
+
 exclude_re = [
     # Platform shim for Windows file attributes. The Windows variant is not
     # compiled on Linux, and on Linux the constant 0 has no observable effect

@@ -50,6 +50,15 @@ impl Registry {
     }
 }
 
+/// The menus of this system.
+///
+/// # Errors
+///
+/// Never fails on Windows.
+pub fn system() -> Result<Box<dyn Menus>, MenuError> {
+    Ok(Box::new(Registry::system()))
+}
+
 /// The command line of a verb. Explorer starts it once per selected item.
 #[must_use]
 pub fn command(exe: &str, verb: Verb) -> String {

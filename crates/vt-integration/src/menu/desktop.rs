@@ -209,6 +209,15 @@ impl Menus for Desktop {
     }
 }
 
+/// The menus of this system.
+///
+/// # Errors
+///
+/// Returns [`MenuError::NoHome`] if `HOME` is not an absolute path.
+pub fn system() -> Result<Box<dyn Menus>, MenuError> {
+    Desktop::system().map(|desktop| Box::new(desktop) as Box<dyn Menus>)
+}
+
 /// The files in a directory; none if it does not exist.
 fn entries(dir: &Path) -> Result<Vec<PathBuf>, MenuError> {
     match fs::read_dir(dir) {
@@ -678,7 +687,7 @@ mod tests {
         assert_eq!(parse(&home.read(ACTIONS)).unwrap(), actions(EXE, &menu()));
 
         // Keeps the actions of others, replaces its own.
-        let other = r#"[(name: "Edit", steps: ["code %F"])]"#;
+        let other = r#"[(name: "Edit", steps: ["code %F"]), (steps: ["vt-scan-like %F"])]"#;
         fs::write(home.path(ACTIONS), other).unwrap();
         home.desktop.install(&menu()).unwrap();
         home.desktop.install(&menu()).unwrap();

@@ -12,6 +12,15 @@ use std::path::{Path, PathBuf};
 pub mod desktop;
 #[cfg(windows)]
 pub mod registry;
+#[cfg(not(any(windows, all(unix, not(target_os = "macos")))))]
+mod unsupported;
+
+#[cfg(all(unix, not(target_os = "macos")))]
+pub use desktop::system;
+#[cfg(windows)]
+pub use registry::system;
+#[cfg(not(any(windows, all(unix, not(target_os = "macos")))))]
+pub use unsupported::system;
 
 /// The two commands in the menu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -131,37 +140,6 @@ pub trait Menus: Send + Sync {
     ///
     /// Returns a [`MenuError`] if a change failed.
     fn uninstall(&self) -> Result<Vec<String>, MenuError>;
-}
-
-/// The menus of this system.
-///
-/// # Errors
-///
-/// Returns [`MenuError::NoHome`] on Linux without a home directory, and
-/// [`MenuError::Unsupported`] on other systems than Linux and Windows.
-#[cfg(all(unix, not(target_os = "macos")))]
-pub fn system() -> Result<Box<dyn Menus>, MenuError> {
-    desktop::Desktop::system().map(|desktop| Box::new(desktop) as Box<dyn Menus>)
-}
-
-/// The menus of this system.
-///
-/// # Errors
-///
-/// Never fails on Windows.
-#[cfg(windows)]
-pub fn system() -> Result<Box<dyn Menus>, MenuError> {
-    Ok(Box::new(registry::Registry::system()))
-}
-
-/// The menus of this system.
-///
-/// # Errors
-///
-/// Always [`MenuError::Unsupported`].
-#[cfg(not(any(windows, all(unix, not(target_os = "macos")))))]
-pub fn system() -> Result<Box<dyn Menus>, MenuError> {
-    Err(MenuError::Unsupported)
 }
 
 /// Name of the program without console window, next to `vt-scan`.
