@@ -175,9 +175,7 @@ fn notes(ui: &mut Ui, flow: &Flow, t: &Texts) {
 
 fn running(ui: &mut Ui, progress: &Progress, t: &Texts, title: &str, click: &mut Click<'_>) {
     ui.heading(t.tr(title));
-    // Precision loss is irrelevant for a progress bar.
-    #[expect(clippy::cast_precision_loss, reason = "display only")]
-    let fraction = progress.done as f32 / progress.total.max(1) as f32;
+    let fraction = progress.fraction();
     ui.add(egui::ProgressBar::new(fraction).text(t.tr_with(
         "progress",
         &[
@@ -254,49 +252,50 @@ fn results(ui: &mut Ui, flow: &mut Flow, t: &Texts, click: &mut Click<'_>) {
     let mut only_flagged = flow.page == (Page::Results { only_flagged: true });
     ui.checkbox(&mut only_flagged, t.tr("only-flagged"));
     flow.page = Page::Results { only_flagged };
-    egui::ScrollArea::both()
-        .max_height(ui.available_height() - 40.0)
-        .show(ui, |ui| {
-            egui::Grid::new("results")
-                .striped(true)
-                .num_columns(4)
-                .show(ui, |ui| {
-                    ui.strong(t.tr("column-status"));
-                    ui.strong(t.tr("column-file"));
-                    ui.strong(t.tr("column-detections"));
-                    ui.strong(t.tr("column-report"));
-                    ui.end_row();
-                    let mut rows: Vec<&FileResult> = flow
-                        .report
-                        .results
-                        .iter()
-                        .filter(|result| !only_flagged || Status::of(&result.outcome).is_flagged())
-                        .collect();
-                    // Most alarming first; the sort is stable, so paths keep
-                    // their order.
-                    rows.sort_by_key(|result| Status::of(&result.outcome));
-                    for result in rows {
-                        row(ui, result, &flow.display_path(&result.path), t);
-                    }
-                });
+    // The buttons stay at the bottom; the table takes the space above.
+    egui::Panel::bottom("result-actions").show(ui, |ui| {
+        ui.horizontal(|ui| {
+            if flow.can_offer_upload() {
+                click(
+                    ui.button(t.tr("offer-upload")).clicked(),
+                    Action::OfferUpload,
+                );
+            }
+            if flow.key_rejected() {
+                click(ui.button(t.tr("change-key")).clicked(), Action::ChangeKey);
+            }
+            if ui.button(t.tr("copy-csv")).clicked() {
+                ui.ctx().copy_text(export::csv(&flow.report));
+            }
+            if ui.button(t.tr("copy-json")).clicked() {
+                ui.ctx().copy_text(export::json(&flow.report));
+            }
+            click(ui.button(t.tr("close")).clicked(), Action::Close);
         });
-    ui.horizontal(|ui| {
-        if flow.can_offer_upload() {
-            click(
-                ui.button(t.tr("offer-upload")).clicked(),
-                Action::OfferUpload,
-            );
-        }
-        if flow.key_rejected() {
-            click(ui.button(t.tr("change-key")).clicked(), Action::ChangeKey);
-        }
-        if ui.button(t.tr("copy-csv")).clicked() {
-            ui.ctx().copy_text(export::csv(&flow.report));
-        }
-        if ui.button(t.tr("copy-json")).clicked() {
-            ui.ctx().copy_text(export::json(&flow.report));
-        }
-        click(ui.button(t.tr("close")).clicked(), Action::Close);
+    });
+    egui::ScrollArea::both().show(ui, |ui| {
+        egui::Grid::new("results")
+            .striped(true)
+            .num_columns(4)
+            .show(ui, |ui| {
+                ui.strong(t.tr("column-status"));
+                ui.strong(t.tr("column-file"));
+                ui.strong(t.tr("column-detections"));
+                ui.strong(t.tr("column-report"));
+                ui.end_row();
+                let mut rows: Vec<&FileResult> = flow
+                    .report
+                    .results
+                    .iter()
+                    .filter(|result| !only_flagged || Status::of(&result.outcome).is_flagged())
+                    .collect();
+                // Most alarming first; the sort is stable, so paths keep
+                // their order.
+                rows.sort_by_key(|result| Status::of(&result.outcome));
+                for result in rows {
+                    row(ui, result, &flow.display_path(&result.path), t);
+                }
+            });
     });
 }
 
@@ -600,6 +599,51 @@ mod tests {
         assert_eq!(harness.get_all_by_label("Open report").count(), 2);
         assert!(harness.query_by_label("✔ clean").is_none());
         assert_eq!(click(&mut harness, "Close"), Some(Action::Close));
+    }
+
+    #[test]
+    fn hover_explains_errors_and_sizes() {
+        let flow = with_results(
+            vec![
+                result("big", Outcome::TooLarge(700_000_000)),
+                result("broken", Outcome::Failed("disk error".into())),
+            ],
+            None,
+        );
+        let mut harness = harness(flow);
+        for (label, tooltip) in [
+            ("⚡ error", "disk error"),
+            ("⛔ too large", "700.0 MB is more than VirusTotal accepts."),
+        ] {
+            harness.get_by_label(label).hover();
+            harness.run_steps(60);
+            harness.get_by_label(tooltip);
+        }
+    }
+
+    #[test]
+    fn status_colors() {
+        let mut harness = Harness::new_ui(|ui| {
+            let visuals = ui.visuals().clone();
+            for status in [Status::Malicious, Status::Error] {
+                assert_eq!(status_color(status, ui), visuals.error_fg_color);
+            }
+            assert_eq!(status_color(Status::Suspicious, ui), visuals.warn_fg_color);
+            assert_eq!(
+                status_color(Status::Clean, ui),
+                Color32::from_rgb(40, 160, 70)
+            );
+            for status in [
+                Status::Unknown,
+                Status::Pending,
+                Status::TooLarge,
+                Status::NotChecked,
+            ] {
+                assert_eq!(status_color(status, ui), visuals.text_color());
+            }
+            assert_ne!(visuals.text_color(), Color32::default());
+        });
+        harness.run();
     }
 
     #[test]

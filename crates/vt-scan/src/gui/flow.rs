@@ -44,6 +44,15 @@ impl Progress {
             ..Self::default()
         }
     }
+
+    /// Share of the files done, from 0 to 1.
+    #[must_use]
+    pub fn fraction(&self) -> f32 {
+        // Precision loss is irrelevant for a progress bar.
+        #[expect(clippy::cast_precision_loss, reason = "display only")]
+        let fraction = self.done as f32 / self.total.max(1) as f32;
+        fraction
+    }
 }
 
 /// What the window shows.
@@ -673,6 +682,18 @@ pub(crate) mod tests {
         // The root has no parent; and paths outside the selection stay as they are.
         let elsewhere = root.join("tmp").join("b");
         assert_eq!(shown(&elsewhere), elsewhere.display().to_string());
+    }
+
+    #[test]
+    fn progress_fraction() {
+        let progress = |done, total| Progress {
+            done,
+            total,
+            ..Progress::default()
+        };
+        assert!((progress(1, 4).fraction() - 0.25).abs() < f32::EPSILON);
+        assert!((progress(3, 4).fraction() - 0.75).abs() < f32::EPSILON);
+        assert!(progress(0, 0).fraction().abs() < f32::EPSILON);
     }
 
     #[test]

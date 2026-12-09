@@ -16,3 +16,7 @@ exclude_re = [
     # shows is tested headless through `App` (egui_kittest).
     "replace <impl Environment for System>::show_window -> ",
 ]
+
+# The window tests wait up to 5 s for background threads; a mutant that
+# breaks them must fail the test, not hit the timeout.
+minimum_test_timeout = 60
