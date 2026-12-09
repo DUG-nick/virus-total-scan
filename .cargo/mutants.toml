@@ -5,4 +5,8 @@ exclude_re = [
     # beyond what `is_hidden` tests already pin down. The Windows variant is
     # exercised by `real_hidden_attribute` on the Windows CI runner.
     "replace attributes -> u32",
+    # Opens the credential store of the operating system. The outcome depends
+    # on the machine, so unit tests cannot pin it down; the Windows CI runner
+    # checks it against the real Credential Manager (system_store_roundtrip).
+    "replace platform_store -> ",
 ]

@@ -1,0 +1,23 @@
+[package]
+name = "vt-integration"
+description = "Operating-system integration of vt-scan: credentials, context menus, IPC"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+keyring-core = "1.1.0"
+thiserror = "2.0.21"
+vt-api = { version = "0.1.0", path = "../vt-api" }
+
+[lints]
+workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-native-keyring-store = "1.1.0"
+
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+zbus-secret-service-keyring-store = { version = "1.0.1", features = ["crypto-rust"] }
