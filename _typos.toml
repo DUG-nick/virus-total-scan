@@ -4,6 +4,7 @@ extend-exclude = [
     "crates/vt-scan/locales/de.ftl","docs/*.md", "README.md", "**/locales/de.ftl", "fuzz/seeds/**"]
 
 [default.extend-words]
+ein = "ein"
 # German words in the texts that tests click on.
 Als = "Als"
 Alle = "Alle"
