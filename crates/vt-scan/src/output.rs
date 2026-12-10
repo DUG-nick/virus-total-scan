@@ -18,7 +18,7 @@ pub enum Exit {
     Detected,
     /// The command could not run.
     Error,
-    /// Some files could not be checked.
+    /// Some files could not be checked or are unknown to `VirusTotal`.
     Incomplete,
 }
 
@@ -44,7 +44,7 @@ impl Exit {
         let unchecked = report
             .results
             .iter()
-            .any(|result| !matches!(result.outcome, Outcome::Found(_) | Outcome::Unknown));
+            .any(|result| !matches!(result.outcome, Outcome::Found(_)));
         let incomplete = unchecked
             || report.stopped.is_some()
             || !collection.skipped.is_empty()
@@ -260,9 +260,10 @@ mod tests {
         let none = Collection::default();
         let found = |s| Outcome::Found(s);
         assert_eq!(Exit::of(&report(vec![]), &none), Exit::Clean);
+        assert_eq!(Exit::of(&report(vec![found(CLEAN)]), &none), Exit::Clean);
         assert_eq!(
             Exit::of(&report(vec![found(CLEAN), Outcome::Unknown]), &none),
-            Exit::Clean
+            Exit::Incomplete
         );
         assert_eq!(
             Exit::of(&report(vec![found(stats(0, 1))]), &none),

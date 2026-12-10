@@ -24,13 +24,13 @@ mod unix;
 #[cfg(unix)]
 pub use unix::scope;
 #[cfg(unix)]
-use unix::{path_bytes, path_from, socket_name};
+use unix::{connect, path_bytes, path_from, socket_name};
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
 pub use windows::scope;
 #[cfg(windows)]
-use windows::{path_bytes, path_from, socket_name};
+use windows::{connect, path_bytes, path_from, socket_name};
 
 /// Start of every frame.
 pub const MAGIC: [u8; 4] = *b"VTS1";
@@ -141,7 +141,7 @@ impl LocalSockets {
     }
 
     fn send(&self, name: Name<'_>, frame: &[u8]) -> io::Result<()> {
-        let mut stream = LocalSocketStream::connect(name)?;
+        let mut stream = connect(name)?;
         self.limit_waiting(&stream);
         let mut ack = [0; 1];
         stream

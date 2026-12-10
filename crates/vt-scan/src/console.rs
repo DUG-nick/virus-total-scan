@@ -1,6 +1,9 @@
 //! Terminal input and output, replaceable in tests.
 
+use std::cell::RefCell;
+use std::fmt;
 use std::io::{self, BufRead, IsTerminal, Write};
+use std::rc::Rc;
 
 /// Writes a line and ignores errors: if the terminal is gone, there is no
 /// one left to tell.
@@ -33,8 +36,8 @@ impl Console {
         let terminal = stdin.is_terminal();
         Self {
             input: Box::new(stdin.lock()),
-            out: Box::new(io::stdout()),
-            err: Box::new(io::stderr()),
+            out: Box::new(Escaped(io::stdout())),
+            err: Box::new(Escaped(io::stderr())),
             terminal,
             hidden: prompt_hidden,
         }
@@ -45,11 +48,18 @@ impl Console {
     pub fn new(input: Box<dyn BufRead>, out: Box<dyn Write>, err: Box<dyn Write>) -> Self {
         Self {
             input,
-            out,
-            err,
+            out: Box::new(Escaped(out)),
+            err: Box::new(Escaped(err)),
             terminal: false,
             hidden: prompt_hidden,
         }
+    }
+
+    /// The same console with another error stream.
+    #[must_use]
+    pub fn with_err(mut self, err: Box<dyn Write>) -> Self {
+        self.err = Box::new(Escaped(err));
+        self
     }
 
     /// Reads one line without the line break. `Ok(None)` at end of input.
@@ -79,6 +89,64 @@ impl Console {
     }
 }
 
+/// Collects what is written to it; clones share the text.
+#[derive(Clone, Default)]
+pub struct Captured(Rc<RefCell<Vec<u8>>>);
+
+impl Captured {
+    /// Everything written so far.
+    #[must_use]
+    pub fn text(&self) -> String {
+        String::from_utf8_lossy(&self.0.borrow()).into_owned()
+    }
+}
+
+impl Write for Captured {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.0.borrow_mut().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Shows control characters as escapes, e.g. `\u{1b}`, so file names or
+/// server messages cannot move the cursor, recolour or retitle the
+/// terminal. Line breaks stay.
+struct Escaped<W>(W);
+
+impl<W: Write> Escaped<W> {
+    fn put(&mut self, text: &str) -> io::Result<()> {
+        let mut escaped = String::with_capacity(text.len());
+        for c in text.chars() {
+            if c.is_control() && c != '\n' {
+                escaped.extend(c.escape_default());
+            } else {
+                escaped.push(c);
+            }
+        }
+        self.0.write_all(escaped.as_bytes())
+    }
+}
+
+impl<W: Write> Write for Escaped<W> {
+    /// Takes the whole buffer; bytes that are not UTF-8 appear as U+FFFD.
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.put(&String::from_utf8_lossy(buf)).map(|()| buf.len())
+    }
+
+    /// Formats first, so a character is never split between two writes.
+    fn write_fmt(&mut self, args: fmt::Arguments<'_>) -> io::Result<()> {
+        self.put(&fmt::format(args))
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.0.flush()
+    }
+}
+
 /// Not measured for coverage: needs an interactive terminal.
 #[cfg_attr(coverage_nightly, coverage(off))]
 fn prompt_hidden(prompt: &str) -> io::Result<String> {
@@ -88,9 +156,7 @@ fn prompt_hidden(prompt: &str) -> io::Result<String> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use std::cell::RefCell;
     use std::io::Cursor;
-    use std::rc::Rc;
 
     /// A writer whose content stays readable after it was handed over.
     #[derive(Clone, Default)]
@@ -111,6 +177,30 @@ pub(crate) mod tests {
         fn flush(&mut self) -> io::Result<()> {
             Ok(())
         }
+    }
+
+    #[test]
+    fn captured_errors() {
+        let captured = Captured::default();
+        let (console, _, err) = console("");
+        let mut console = console.with_err(Box::new(captured.clone()));
+        say!(console.err, "bad\u{1b}");
+        console.err.flush().unwrap();
+        assert_eq!(captured.text(), r"bad\u{1b}".to_owned() + "\n");
+        assert_eq!(err.text(), "");
+    }
+
+    #[test]
+    fn control_characters_are_escaped() {
+        let (mut console, out, err) = console("");
+        say!(console.out, "a\u{1b}[31mb\rc\td\u{9b}e\u{7f}");
+        assert_eq!(
+            out.text(),
+            r"a\u{1b}[31mb\rc\td\u{9b}e\u{7f}".to_owned() + "\n"
+        );
+        assert_eq!(console.err.write(b"x\x07\xff\n").unwrap(), 4);
+        console.err.flush().unwrap();
+        assert_eq!(err.text(), r"x\u{7}".to_owned() + "\u{fffd}\n");
     }
 
     /// A console with the given input; returns the output buffers too.

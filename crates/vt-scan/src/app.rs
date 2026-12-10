@@ -16,7 +16,7 @@ use vt_integration::instance::{Instances, Joined, LocalSockets};
 use vt_integration::menu::{self, Labels, Menu, MenuError, Menus};
 
 use crate::cli::{Cli, Command, KeyAction, ScanArgs};
-use crate::console::{Console, say};
+use crate::console::{Captured, Console, say};
 use crate::gui::flow::Mode;
 use crate::gui::{App, Start, native_options};
 use crate::i18n::{Lang, Texts};
@@ -137,6 +137,41 @@ pub fn main() -> ExitCode {
     ExitCode::from(exit.code())
 }
 
+/// The program as the context menu starts it, as `vt-scan-gui`. Windows
+/// gives that program no console, so if it fails, its errors are shown in a
+/// dialog.
+pub fn gui_main() -> ExitCode {
+    let errors = Captured::default();
+    let mut console = Console::stdio().with_err(Box::new(errors.clone()));
+    let env: Arc<dyn Environment> = Arc::new(System::default());
+    let exit = run(std::env::args_os().collect(), &env, &mut console);
+    report(&errors.text(), exit == Exit::Error);
+    ExitCode::from(exit.code())
+}
+
+/// Passes the errors of [`gui_main`] on to stderr and, if the program
+/// failed and has no console, to a dialog.
+///
+/// Not measured for coverage: the dialog needs a person to close it.
+#[cfg_attr(coverage_nightly, coverage(off))]
+fn report(errors: &str, failed: bool) {
+    let _ = io::Write::write_all(&mut io::stderr(), errors.as_bytes());
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle as _;
+        if failed && !errors.is_empty() && io::stderr().as_raw_handle().is_null() {
+            rfd::MessageDialog::new()
+                .set_level(rfd::MessageLevel::Error)
+                .set_title("vt-scan")
+                .set_description(errors)
+                .set_buttons(rfd::MessageButtons::Ok)
+                .show();
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = failed;
+}
+
 /// Runs the program with the given arguments, including the program name.
 pub fn run(args: Vec<OsString>, env: &Arc<dyn Environment>, console: &mut Console) -> Exit {
     let cli = match Cli::try_parse_from(args) {
@@ -247,7 +282,13 @@ fn window(mode: Mode, scan: ScanArgs, env: &Arc<dyn Environment>, console: &mut 
         Mode::Upload => "upload",
     };
     let options = scan.collect_options();
-    let selection = match env.instances().join(channel, scan.paths) {
+    // Another instance may run in another working directory.
+    let paths = scan
+        .paths
+        .into_iter()
+        .map(|path| std::path::absolute(&path).unwrap_or(path))
+        .collect();
+    let selection = match env.instances().join(channel, paths) {
         Joined::Forwarded => return Exit::Clean,
         Joined::First(paths) => paths,
     };
@@ -435,7 +476,7 @@ fn confirm_upload(files: &[FileEntry], yes: bool, console: &mut Console) -> bool
 mod tests {
     use super::*;
     use crate::console::tests::Buffer;
-    use crate::testenv::{BAD, CLEAN, Fake};
+    use crate::testenv::{BAD, CLEAN, Fake, KEY};
     use std::path::Path;
     use vt_core::scan::ApiError;
 
@@ -469,7 +510,7 @@ mod tests {
             (Exit::Error, "No API key is stored.\n".into(), String::new())
         );
         assert_eq!(
-            fake.run(&["key", "set"], " key \n"),
+            fake.run(&["key", "set"], &format!(" {KEY} \n")),
             (
                 Exit::Clean,
                 "The API key was saved.\n".into(),
@@ -507,11 +548,11 @@ mod tests {
         );
         let (exit, _, err) = fake.run(&["key", "set"], "two words\n");
         assert_eq!(exit, Exit::Error);
-        assert!(err.contains("visible ASCII"), "{err}");
+        assert!(err.contains("64 hexadecimal"), "{err}");
 
         for action in ["set", "status", "delete"] {
             fake.fail_next_store_operation();
-            let (exit, out, err) = fake.run(&["key", action], "key\n");
+            let (exit, out, err) = fake.run(&["key", action], &format!("{KEY}\n"));
             assert_eq!(exit, Exit::Error, "{action}");
             assert_eq!(out, "");
             assert!(
@@ -594,7 +635,10 @@ mod tests {
         assert!(err.contains(&format!("[3/3] looking up {new}")), "{err}");
         assert_eq!(fake.calls(), ["report"; 3]);
 
+        // Unknown files were not checked by anyone.
         let (exit, _, _) = fake.run(&["hash", &good, &new], "");
+        assert_eq!(exit, Exit::Incomplete);
+        let (exit, _, _) = fake.run(&["hash", &good], "");
         assert_eq!(exit, Exit::Clean);
     }
 
@@ -753,7 +797,10 @@ mod tests {
         assert_eq!(windows[0].rate.get(), 9);
         assert_eq!(
             windows[0].selection,
-            [Path::new("a"), Path::new("from another instance")]
+            [
+                std::env::current_dir().unwrap().join("a"),
+                PathBuf::from("from another instance")
+            ]
         );
         assert_eq!(windows[1].mode, Mode::Upload);
         assert_eq!(windows[1].lang, Lang::detect());
@@ -910,7 +957,7 @@ mod tests {
         let before = system.clock().now();
         assert!(system.clock().now() >= before);
         assert!(system.file_system().metadata(Path::new(".")).is_ok());
-        drop(system.api(ApiKey::new("key").unwrap()));
+        drop(system.api(ApiKey::new(KEY).unwrap()));
         drop(system.menus());
         drop(system.instances());
         assert!(system.current_exe().unwrap().is_absolute());

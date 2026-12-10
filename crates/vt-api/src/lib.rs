@@ -16,6 +16,7 @@ use std::path::Path;
 use vt_core::Sha256;
 use vt_core::model::{AnalysisId, AnalysisStatus, MAX_DIRECT_UPLOAD_SIZE, MAX_UPLOAD_SIZE, Stats};
 use vt_core::scan::{ApiError, VirusTotal};
+use zeroize::Zeroizing;
 
 use crate::multipart::Frame;
 use crate::transport::{Request, Response, Transport, UreqTransport};
@@ -23,13 +24,17 @@ use crate::transport::{Request, Response, Transport, UreqTransport};
 /// Base URL of the public API.
 pub const BASE_URL: &str = "https://www.virustotal.com/api/v3";
 
-/// A `VirusTotal` API key. Its value never appears in `Debug` output.
+/// A `VirusTotal` API key. Its value never appears in `Debug` output, and
+/// its memory is overwritten when it is dropped.
 #[derive(Clone, PartialEq, Eq)]
-pub struct ApiKey(String);
+pub struct ApiKey(Zeroizing<String>);
+
+/// Number of characters in a `VirusTotal` API key.
+pub const API_KEY_LENGTH: usize = 64;
 
 /// Returned by [`ApiKey::new`] for values that cannot be API keys.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("an API key consists of visible ASCII characters only")]
+#[error("an API key consists of exactly 64 hexadecimal characters")]
 pub struct InvalidApiKey;
 
 impl ApiKey {
@@ -37,12 +42,13 @@ impl ApiKey {
     ///
     /// # Errors
     ///
-    /// Returns [`InvalidApiKey`] if the key is empty or contains anything
-    /// but visible ASCII characters, which could not be sent in a header.
+    /// Returns [`InvalidApiKey`] unless the key consists of exactly
+    /// [`API_KEY_LENGTH`] hexadecimal characters, as `VirusTotal` keys do.
+    /// This catches keys pasted incompletely or with extra text.
     pub fn new(key: &str) -> Result<Self, InvalidApiKey> {
         let key = key.trim();
-        if !key.is_empty() && key.bytes().all(|b| b.is_ascii_graphic()) {
-            Ok(Self(key.to_owned()))
+        if key.len() == API_KEY_LENGTH && key.bytes().all(|b| b.is_ascii_hexdigit()) {
+            Ok(Self(Zeroizing::new(key.to_owned())))
         } else {
             Err(InvalidApiKey)
         }
@@ -121,6 +127,22 @@ fn io_error(error: &io::Error) -> ApiError {
     ApiError::Io(error.to_string())
 }
 
+/// Checks that an upload URL from the service points to the server of
+/// `base_url`, so the API key is never sent anywhere else. An `http` URL is
+/// sent with the scheme of `base_url`, which is `https` in practice.
+fn same_server(base_url: &str, url: &str) -> Result<String, ApiError> {
+    let (scheme, rest) = base_url.split_once("://").unwrap_or(("https", base_url));
+    let authority = rest.split('/').next().unwrap_or_default();
+    url.strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))
+        .filter(|path| {
+            path.strip_prefix(authority)
+                .is_some_and(|tail| tail.starts_with('/'))
+        })
+        .map(|path| format!("{scheme}://{path}"))
+        .ok_or_else(|| ApiError::InvalidResponse("the upload URL points to another server".into()))
+}
+
 /// File name sent with an upload.
 fn upload_name(path: &Path) -> String {
     path.file_name().map_or_else(
@@ -164,7 +186,8 @@ impl VirusTotal for Client {
             )));
         }
         let url = if len > self.direct_upload_limit {
-            wire::upload_url(&success(self.get("/files/upload_url")?)?)?
+            let url = wire::upload_url(&success(self.get("/files/upload_url")?)?)?;
+            same_server(&self.base_url, &url)?
         } else {
             format!("{}/files", self.base_url)
         };
@@ -213,7 +236,7 @@ mod tests {
 
     impl Transport for &'static Script {
         fn send(&self, request: Request<'_>, key: &ApiKey) -> Result<Response, ApiError> {
-            assert_eq!(key.expose(), "key");
+            assert_eq!(key.expose(), KEY);
             let sent = match request {
                 Request::Get { url } => Sent {
                     url: url.to_owned(),
@@ -260,7 +283,7 @@ mod tests {
         }));
         let client = Client::with_transport(
             Box::new(script),
-            ApiKey::new("key").unwrap(),
+            ApiKey::new(KEY).unwrap(),
             "https://vt.test/api/v3/",
         );
         (client, script)
@@ -278,20 +301,22 @@ mod tests {
 
     const SHA: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
 
+    /// A well-formed key for tests.
+    const KEY: &str = "0123456789abcdef0123456789ABCDEF0123456789abcdef0123456789abcdef";
+
     #[test]
     fn api_keys() {
-        assert_eq!(ApiKey::new("  abc123\n").unwrap().expose(), "abc123");
+        assert_eq!(ApiKey::new(&format!("  {KEY}\n")).unwrap().expose(), KEY);
         assert_eq!(ApiKey::new(""), Err(InvalidApiKey));
         assert_eq!(ApiKey::new("   "), Err(InvalidApiKey));
-        assert_eq!(ApiKey::new("ab cd"), Err(InvalidApiKey));
-        assert_eq!(ApiKey::new("abc\u{e4}"), Err(InvalidApiKey));
-        assert_eq!(
-            format!("{:?}", ApiKey::new("secret").unwrap()),
-            "ApiKey(***)"
-        );
+        assert_eq!(ApiKey::new(&KEY[1..]), Err(InvalidApiKey));
+        assert_eq!(ApiKey::new(&format!("{KEY}0")), Err(InvalidApiKey));
+        assert_eq!(ApiKey::new(&KEY.replace('f', "g")), Err(InvalidApiKey));
+        assert_eq!(ApiKey::new(&KEY.replacen('0', " ", 1)), Err(InvalidApiKey));
+        assert_eq!(format!("{:?}", ApiKey::new(KEY).unwrap()), "ApiKey(***)");
         assert_eq!(
             InvalidApiKey.to_string(),
-            "an API key consists of visible ASCII characters only"
+            "an API key consists of exactly 64 hexadecimal characters"
         );
     }
 
@@ -381,7 +406,7 @@ mod tests {
     fn large_upload_asks_for_an_upload_url() {
         let sample = file(b"0123456789");
         let (mut client, script) = scripted(vec![
-            ok(200, r#"{"data": "https://upload.vt.test/abc"}"#),
+            ok(200, r#"{"data": "http://vt.test/_ah/upload/abc"}"#),
             ok(200, r#"{"data": {"id": "an2"}}"#),
         ]);
         client.direct_upload_limit = 9;
@@ -390,7 +415,7 @@ mod tests {
             urls(script),
             [
                 "https://vt.test/api/v3/files/upload_url",
-                "https://upload.vt.test/abc"
+                "https://vt.test/_ah/upload/abc"
             ]
         );
 
@@ -399,6 +424,54 @@ mod tests {
         client.direct_upload_limit = 10;
         assert_eq!(client.upload(sample.path()), Ok(AnalysisId("an3".into())));
         assert_eq!(urls(script), ["https://vt.test/api/v3/files"]);
+    }
+
+    #[test]
+    fn upload_urls_must_point_to_the_same_server() {
+        let base = "https://vt.test/api/v3";
+        assert_eq!(
+            same_server(base, "https://vt.test/up/1"),
+            Ok("https://vt.test/up/1".into())
+        );
+        assert_eq!(
+            same_server(base, "http://vt.test/up/2"),
+            Ok("https://vt.test/up/2".into())
+        );
+        assert_eq!(
+            same_server("http://127.0.0.1:8080", "http://127.0.0.1:8080/u"),
+            Ok("http://127.0.0.1:8080/u".into())
+        );
+        assert_eq!(
+            same_server("vt.test", "https://vt.test/u"),
+            Ok("https://vt.test/u".into())
+        );
+        for foreign in [
+            "https://evil.test/up",
+            "https://vt.test.evil.test/up",
+            "https://vt.test@evil.test/up",
+            "https://vt.test",
+            "ftp://vt.test/up",
+            "//vt.test/up",
+            "/up",
+        ] {
+            assert_eq!(
+                same_server(base, foreign),
+                Err(ApiError::InvalidResponse(
+                    "the upload URL points to another server".into()
+                )),
+                "{foreign}"
+            );
+        }
+
+        // The key is not sent to a foreign upload URL.
+        let sample = file(b"0123456789");
+        let (mut client, script) = scripted(vec![ok(200, r#"{"data": "https://evil.test/up"}"#)]);
+        client.direct_upload_limit = 9;
+        assert!(matches!(
+            client.upload(sample.path()),
+            Err(ApiError::InvalidResponse(_))
+        ));
+        assert_eq!(urls(script), ["https://vt.test/api/v3/files/upload_url"]);
     }
 
     #[test]
@@ -511,7 +584,7 @@ mod tests {
         ]);
         let client = Client::with_transport(
             Box::new(test_transport()),
-            ApiKey::new("key").unwrap(),
+            ApiKey::new(KEY).unwrap(),
             &format!("http://{address}/api/v3"),
         );
         let id = client.upload(sample.path()).unwrap();
@@ -534,7 +607,7 @@ mod tests {
 
     #[test]
     fn default_client_targets_the_public_api() {
-        let client = Client::new(ApiKey::new("key").unwrap());
+        let client = Client::new(ApiKey::new(KEY).unwrap());
         assert_eq!(client.base_url, BASE_URL);
         assert_eq!(client.direct_upload_limit, MAX_DIRECT_UPLOAD_SIZE);
         assert_eq!(client.upload_limit, MAX_UPLOAD_SIZE);

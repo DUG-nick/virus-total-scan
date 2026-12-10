@@ -77,10 +77,7 @@ pub fn command(exe: &str, verb: Verb) -> String {
 
 impl Menus for Registry {
     fn install(&self, menu: &Menu) -> Result<Vec<String>, MenuError> {
-        let exe = menu
-            .exe
-            .to_str()
-            .ok_or_else(|| MenuError::UnsupportedPath(menu.exe.clone()))?;
+        let exe = menu.exe_text()?;
         self.keys()
             .into_iter()
             .map(|(path, verb)| {

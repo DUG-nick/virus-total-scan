@@ -14,6 +14,12 @@ pub fn scope(var: &dyn Fn(&str) -> Option<OsString>) -> Option<OsString> {
     var("XDG_RUNTIME_DIR").filter(|dir| std::path::Path::new(dir).is_absolute())
 }
 
+/// Connects to the first instance. Its socket is in a directory only the
+/// user can open, so it belongs to the user.
+pub(super) fn connect(name: Name<'_>) -> io::Result<LocalSocketStream> {
+    LocalSocketStream::connect(name)
+}
+
 pub(super) fn socket_name(scope: &std::ffi::OsStr, channel: &str) -> io::Result<Name<'static>> {
     use interprocess::local_socket::GenericFilePath;
     std::path::Path::new(scope)

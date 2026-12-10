@@ -199,7 +199,7 @@ impl Flow {
 
     fn offer_upload(&mut self) -> Option<Request> {
         self.candidates = self.report.unknown_files();
-        self.page = Page::Choose(vec![true; self.candidates.len()]);
+        self.page = Page::Choose(vec![false; self.candidates.len()]);
         None
     }
 
@@ -361,7 +361,7 @@ pub(crate) mod tests {
     use vt_core::scan::{FileResult, Outcome};
 
     pub fn key() -> ApiKey {
-        ApiKey::new("key").unwrap()
+        ApiKey::new(crate::testenv::KEY).unwrap()
     }
 
     pub fn setup(mode: Mode, has_folders: bool) -> Setup {
@@ -581,7 +581,7 @@ pub(crate) mod tests {
         );
         assert!(flow.can_offer_upload());
         assert_eq!(flow.handle(Action::OfferUpload), None);
-        assert_eq!(flow.page, Page::Choose(vec![true]));
+        assert_eq!(flow.page, Page::Choose(vec![false]));
         assert_eq!(flow.candidates, [file("a")]);
         assert_eq!(flow.handle(Action::SkipUpload), None);
         assert!(matches!(flow.page, Page::Results { .. }));
@@ -604,7 +604,9 @@ pub(crate) mod tests {
             ],
             None,
         );
-        assert_eq!(flow.page, Page::Choose(vec![true, true]));
+        // Nothing is chosen until the user ticks it.
+        assert_eq!(flow.page, Page::Choose(vec![false, false]));
+        assert_eq!(flow.chosen(), []);
         flow.page = Page::Choose(vec![false, true]);
         assert_eq!(flow.chosen(), [file("c")]);
         assert_eq!(

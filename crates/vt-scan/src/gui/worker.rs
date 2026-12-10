@@ -224,7 +224,7 @@ mod tests {
     }
 
     fn key() -> ApiKey {
-        ApiKey::new("key").unwrap()
+        ApiKey::new(crate::testenv::KEY).unwrap()
     }
 
     #[test]

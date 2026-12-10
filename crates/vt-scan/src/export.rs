@@ -22,9 +22,19 @@ pub fn csv(report: &Report) -> String {
 fn row(fields: &[String; 6]) -> String {
     let quoted: Vec<String> = fields
         .iter()
-        .map(|field| format!("\"{}\"", field.replace('"', "\"\"")))
+        .map(|field| format!("\"{}{}\"", formula_guard(field), field.replace('"', "\"\"")))
         .collect();
     format!("{}\r\n", quoted.join(","))
+}
+
+/// A leading `'` for fields that spreadsheet programs would read as a
+/// formula, such as a file named `=HYPERLINK(...)`.
+fn formula_guard(field: &str) -> &'static str {
+    if field.starts_with(['=', '+', '-', '@', '\t', '\r']) {
+        "'"
+    } else {
+        ""
+    }
 }
 
 fn fields(result: &FileResult) -> [String; 6] {
@@ -125,6 +135,26 @@ mod tests {
                  \"c.txt\",\"error\",\"\",\"\",\"\",\"\"\r\n"
             )
         );
+    }
+
+    #[test]
+    fn csv_defuses_formulas() {
+        for (field, expected) in [
+            ("=HYPERLINK(\"x\")", "\"'=HYPERLINK(\"\"x\"\")\""),
+            ("+1", "\"'+1\""),
+            ("-1", "\"'-1\""),
+            ("@SUM(A1)", "\"'@SUM(A1)\""),
+            ("\tx", "\"'\tx\""),
+            ("\rx", "\"'\rx\""),
+            ("a=b", "\"a=b\""),
+            ("", "\"\""),
+        ] {
+            let fields = [field, "", "", "", "", ""].map(str::to_owned);
+            assert_eq!(
+                row(&fields),
+                format!("{expected},\"\",\"\",\"\",\"\",\"\"\r\n")
+            );
+        }
     }
 
     #[test]

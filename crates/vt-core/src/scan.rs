@@ -7,12 +7,14 @@
 //! list.
 
 use std::collections::HashMap;
+use std::fs::File;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::Sha256;
 use crate::collect::FileEntry;
-use crate::model::{AnalysisId, AnalysisStatus, MAX_UPLOAD_SIZE, Stats};
+use crate::model::{AnalysisId, AnalysisStatus, MAX_DIRECT_UPLOAD_SIZE, MAX_UPLOAD_SIZE, Stats};
 use crate::time::{CancelToken, Cancelled, Clock, RateLimiter};
 
 /// Error of a `VirusTotal` API call.
@@ -356,9 +358,16 @@ impl<'a> Scanner<'a> {
     ) -> Result<(), StopReason> {
         self.cancel.check()?;
         on_event(position.step(Step::Hashing));
-        let sha256 = match Sha256::of_file(position.path) {
+        let sha256 = match File::open(position.path).and_then(|file| {
+            Sha256::of_reader(Cancellable {
+                inner: file,
+                cancel: &self.cancel,
+            })
+        }) {
             Ok(sha256) => sha256,
             Err(error) => {
+                // A cancel during hashing shows up as a read error.
+                self.cancel.check()?;
                 result.outcome = Outcome::Failed(ApiError::Io(error.to_string()).to_string());
                 return Ok(());
             }
@@ -366,7 +375,7 @@ impl<'a> Scanner<'a> {
         result.sha256 = Some(sha256);
         result.outcome = match mode {
             Mode::Lookup => self.query(position, sha256, on_event)?,
-            Mode::Upload => self.submit(position, result.size, sha256, on_event)?,
+            Mode::Upload => self.submit(position, result.size, on_event)?,
         };
         Ok(())
     }
@@ -395,7 +404,6 @@ impl<'a> Scanner<'a> {
         &mut self,
         position: Position<'_>,
         size: u64,
-        sha256: Sha256,
         on_event: &mut Sink<'_>,
     ) -> Result<Outcome, StopReason> {
         if size > MAX_UPLOAD_SIZE {
@@ -403,6 +411,10 @@ impl<'a> Scanner<'a> {
         }
         on_event(position.step(Step::Uploading));
         self.throttle(on_event)?;
+        if size > MAX_DIRECT_UPLOAD_SIZE {
+            // Large files need a second request for the upload URL.
+            self.throttle(on_event)?;
+        }
         let id = match self.api.upload(position.path) {
             Ok(id) => id,
             Err(error) => return failed(error),
@@ -412,10 +424,9 @@ impl<'a> Scanner<'a> {
             self.clock.sleep(self.poll_interval, &self.cancel)?;
             self.throttle(on_event)?;
             match self.api.analysis(&id) {
-                Ok(AnalysisStatus::Completed(stats)) => {
-                    self.known.insert(sha256, Some(stats));
-                    return Ok(Outcome::Found(stats));
-                }
+                // Not added to `known`: the file may have changed between
+                // hashing and upload, so the result may belong to another hash.
+                Ok(AnalysisStatus::Completed(stats)) => return Ok(Outcome::Found(stats)),
                 Ok(AnalysisStatus::Queued | AnalysisStatus::InProgress) => {}
                 Err(error) => return failed(error),
             }
@@ -434,6 +445,22 @@ impl<'a> Scanner<'a> {
                 }
             }
         }
+    }
+}
+
+/// A reader that fails once the scan is cancelled, so hashing a large file
+/// stops promptly.
+struct Cancellable<'t, R> {
+    inner: R,
+    cancel: &'t CancelToken,
+}
+
+impl<R: Read> Read for Cancellable<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.cancel
+            .check()
+            .map_err(io::Error::other)
+            .and_then(|()| self.inner.read(buf))
     }
 }
 
@@ -800,10 +827,11 @@ mod tests {
             log[..3],
             ["0/1 Hashing a", "0/1 Uploading a", "0/1 Analysing a"]
         );
-        // The result of the upload answers later lookups of the same content.
+        // The upload result is not reused: the file may have changed after
+        // hashing. A later lookup asks again.
         let report = scanner.lookup(&files[1..], &mut |_| {});
-        assert_eq!(outcomes(&report), [Outcome::Found(BAD)]);
-        assert_eq!(api.calls.borrow().len(), 4);
+        assert_eq!(outcomes(&report), [Outcome::Unknown]);
+        assert_eq!(api.calls.borrow().len(), 5);
     }
 
     #[test]
@@ -895,6 +923,82 @@ mod tests {
     }
 
     #[test]
+    fn large_uploads_count_two_requests() {
+        // Above the direct upload limit, the client also asks for an upload
+        // URL, so the upload takes two slots of the rate limit.
+        for (size, waits) in [
+            (MAX_DIRECT_UPLOAD_SIZE, Vec::<String>::new()),
+            (MAX_DIRECT_UPLOAD_SIZE + 1, vec!["wait 50s".to_owned()]),
+        ] {
+            let fx = Fixture::new();
+            let api = FakeApi::default();
+            api.uploads
+                .borrow_mut()
+                .push_back(Ok(AnalysisId("id".into())));
+            api.analyses
+                .borrow_mut()
+                .push_back(Ok(AnalysisStatus::Completed(CLEAN)));
+            let mut file = fx.file("f", "x");
+            file.size = size;
+            let mut log = Vec::new();
+            let report = fx.scanner(&api, 2).upload(
+                &[file],
+                &UploadConsent::given_by_user(),
+                &mut recorder(&mut log),
+            );
+            assert_eq!(outcomes(&report), [Outcome::Found(CLEAN)]);
+            let found: Vec<_> = log.into_iter().filter(|l| l.starts_with("wait")).collect();
+            assert_eq!(found, waits, "{size}");
+        }
+    }
+
+    #[test]
+    fn cancel_while_hashing() {
+        let fx = Fixture::new();
+        let api = FakeApi::default();
+        let files = [fx.file("a", "x"), fx.file("b", "y")];
+        let cancel = CancelToken::new();
+        let mut scanner = Scanner::new(
+            &api,
+            &fx.clock,
+            RateLimiter::per_minute(NonZeroUsize::MIN),
+            cancel.clone(),
+        );
+        let report = scanner.lookup(&files, &mut |event| {
+            if matches!(
+                event,
+                Event::Step {
+                    step: Step::Hashing,
+                    ..
+                }
+            ) {
+                cancel.cancel();
+            }
+        });
+        assert_eq!(
+            outcomes(&report),
+            [Outcome::NotChecked, Outcome::NotChecked]
+        );
+        assert_eq!(report.results[0].sha256, None);
+        assert_eq!(report.stopped, Some(StopReason::Cancelled));
+        assert!(api.calls.borrow().is_empty());
+    }
+
+    #[test]
+    fn cancellable_reader_passes_data_through() {
+        let cancel = CancelToken::new();
+        let mut reader = Cancellable {
+            inner: &b"abc"[..],
+            cancel: &cancel,
+        };
+        let mut buf = [0; 8];
+        assert_eq!(reader.read(&mut buf).unwrap(), 3);
+        cancel.cancel();
+        let error = reader.read(&mut buf).unwrap_err();
+        assert_eq!(error.to_string(), "cancelled");
+    }
+
+    #[test]
     fn upload_cancelled_while_waiting_for_analysis() {
         let fx = Fixture::new();
         let cancel = CancelToken::new();
@@ -941,6 +1045,28 @@ mod tests {
                 }
             },
         );
+        assert_eq!(report.stopped, Some(StopReason::Cancelled));
+        assert!(api.calls.borrow().is_empty());
+    }
+
+    #[test]
+    fn upload_cancelled_while_throttled_for_the_upload_url() {
+        let fx = Fixture::new();
+        let api = FakeApi::default();
+        let cancel = CancelToken::new();
+        let mut file = fx.file("a", "1");
+        file.size = MAX_DIRECT_UPLOAD_SIZE + 1;
+        let mut scanner = Scanner::new(
+            &api,
+            &fx.clock,
+            RateLimiter::per_minute(NonZeroUsize::MIN),
+            cancel.clone(),
+        );
+        let report = scanner.upload(&[file], &UploadConsent::given_by_user(), &mut |event| {
+            if matches!(event, Event::RateLimited(_)) {
+                cancel.cancel();
+            }
+        });
         assert_eq!(report.stopped, Some(StopReason::Cancelled));
         assert!(api.calls.borrow().is_empty());
     }

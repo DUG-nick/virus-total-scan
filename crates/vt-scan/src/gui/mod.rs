@@ -220,7 +220,7 @@ impl eframe::App for App {
 pub(crate) mod tests {
     use super::*;
     use crate::gui::flow::Page;
-    use crate::testenv::{CLEAN, Fake};
+    use crate::testenv::{CLEAN, Fake, KEY};
     use egui_kittest::Harness;
     use egui_kittest::kittest::{NodeT, Queryable};
     use std::sync::atomic::Ordering;
@@ -316,10 +316,10 @@ pub(crate) mod tests {
         let mut harness = harness(start(&fake, Mode::Hash, &[&file], Lang::En));
         harness.step();
         assert!(disabled(&harness, "Save and continue"));
-        type_into(&mut harness, "API key", " key ");
+        type_into(&mut harness, "API key", &format!(" {KEY} "));
         assert!(!disabled(&harness, "Save and continue"));
         click(&mut harness, "Save and continue");
-        assert_eq!(fake.stored_key().as_deref(), Some("key"));
+        assert_eq!(fake.stored_key().as_deref(), Some(KEY));
         settle(&mut harness, &results);
         harness.get_by_label("1 file: ✔ 1 clean");
         harness.get_by_label("Open report");
@@ -333,7 +333,7 @@ pub(crate) mod tests {
         type_into(&mut harness, "API key", "bad key");
         click(&mut harness, "Save and continue");
         harness.step();
-        harness.get_by_label("An API key consists of letters and digits only.");
+        harness.get_by_label("An API key consists of exactly 64 characters 0–9 and a–f.");
         assert_eq!(fake.stored_key(), None);
         assert!(page(harness.state()).is_none());
     }
@@ -346,7 +346,7 @@ pub(crate) mod tests {
         let message = "Der Anmeldeinformationsspeicher ist nicht verfügbar: the credential store is not \
              available: no secret service";
         harness.get_by_label(message);
-        type_into(&mut harness, "API-Key", "key");
+        type_into(&mut harness, "API-Key", KEY);
         click(&mut harness, "Speichern und weiter");
         harness.step();
         harness.get_by_label(message);
@@ -393,7 +393,9 @@ pub(crate) mod tests {
         assert!(copied.starts_with(r#"[CopyText("[{"#), "{copied}");
 
         click(&mut harness, "Unbekannte Dateien hochladen…");
-        assert_eq!(page(harness.state()), Some(&Page::Choose(vec![true])));
+        assert_eq!(page(harness.state()), Some(&Page::Choose(vec![false])));
+        assert!(disabled(&harness, "0 Dateien hochladen"));
+        click(&mut harness, "Alle auswählen");
         click(&mut harness, "Keine auswählen");
         assert!(disabled(&harness, "0 Dateien hochladen"));
         click(&mut harness, "Alle auswählen");
@@ -417,6 +419,7 @@ pub(crate) mod tests {
         click(&mut harness, "Do not upload");
         assert!(results(harness.state()));
         click(&mut harness, "Upload unknown files…");
+        click(&mut harness, "Select all");
         click(&mut harness, "Upload one file");
         settle(&mut harness, &results);
         harness.get_by_label("1 file: ✖ 1 malicious");
@@ -466,7 +469,7 @@ pub(crate) mod tests {
         harness.get_by_label("VirusTotal rejected the API key.");
         click(&mut harness, "Change API key");
         assert!(page(harness.state()).is_none());
-        type_into(&mut harness, "API key", "key");
+        type_into(&mut harness, "API key", KEY);
         click(&mut harness, "Save and continue");
         settle(&mut harness, &results);
     }

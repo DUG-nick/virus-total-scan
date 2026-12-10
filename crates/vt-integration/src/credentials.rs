@@ -146,8 +146,14 @@ mod tests {
         cred.set_error(error);
     }
 
-    fn key(value: &str) -> ApiKey {
-        ApiKey::new(value).unwrap()
+    /// A well-formed key derived from a short name.
+    fn key(name: &str) -> ApiKey {
+        let hex = name.bytes().fold(String::new(), |mut hex, b| {
+            use std::fmt::Write as _;
+            write!(hex, "{b:02x}").unwrap();
+            hex
+        });
+        ApiKey::new(&format!("{hex:0>64}")).unwrap()
     }
 
     #[test]

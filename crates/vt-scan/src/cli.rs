@@ -11,7 +11,7 @@ use crate::i18n::Lang;
 /// Check files with `VirusTotal`.
 ///
 /// Exit codes: 0 nothing detected, 1 detections found, 2 error,
-/// 3 some files could not be checked.
+/// 3 some files could not be checked or are unknown to `VirusTotal`.
 #[derive(Debug, Parser)]
 #[command(
     name = "vt-scan",
@@ -19,7 +19,8 @@ use crate::i18n::Lang;
     version,
     about = "Check files with VirusTotal.",
     long_about = "Check files with VirusTotal.\n\nExit codes: 0 nothing detected, \
-                  1 detections found, 2 error, 3 some files could not be checked."
+                  1 detections found, 2 error, 3 some files could not be checked or are \
+                  unknown to VirusTotal."
 )]
 pub struct Cli {
     /// What to do.

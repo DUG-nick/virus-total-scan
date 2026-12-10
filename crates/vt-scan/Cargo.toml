@@ -22,6 +22,10 @@ vt-api = { version = "0.1.0", path = "../vt-api" }
 vt-core = { version = "0.1.0", path = "../vt-core" }
 vt-integration = { version = "0.1.0", path = "../vt-integration" }
 
+[target.'cfg(windows)'.dependencies]
+# Shows errors of vt-scan-gui, which has no console on Windows.
+rfd = { version = "0.18.0", default-features = false }
+
 [lints]
 workspace = true
 

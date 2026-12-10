@@ -175,10 +175,7 @@ impl Desktop {
 
 impl Menus for Desktop {
     fn install(&self, menu: &Menu) -> Result<Vec<String>, MenuError> {
-        let exe = menu
-            .exe
-            .to_str()
-            .ok_or_else(|| MenuError::UnsupportedPath(menu.exe.clone()))?;
+        let exe = menu.exe_text()?;
         let nautilus = self.has_program("nautilus");
         let cosmic = self.has_program("cosmic-files");
         if !(nautilus || cosmic) {
@@ -248,6 +245,10 @@ fn create(path: &Path, content: &str, mode: u32) -> Result<(), MenuError> {
 
 /// Replaces a file atomically.
 fn save(path: &Path, content: &str) -> Result<(), MenuError> {
+    // Write through a symbolic link, as in a dotfiles repository, instead of
+    // replacing the link. A missing file is created where it is.
+    let resolved = fs::canonicalize(path);
+    let path = resolved.as_deref().unwrap_or(path);
     let temporary = path.with_extension("vt-scan-new");
     make_parent(path).and_then(|()| {
         fs::write(&temporary, content)
@@ -698,6 +699,25 @@ mod tests {
         assert_eq!(parse(&home.read(ACTIONS)).unwrap(), parse(other).unwrap());
         assert_eq!(home.desktop.uninstall().unwrap(), Vec::<String>::new());
         assert!(!home.path(&format!("{ACTIONS}.vt-scan-new")).exists());
+    }
+
+    #[test]
+    fn cosmic_configuration_behind_a_link() {
+        let home = new_home(&["cosmic-files"]);
+        let dotfiles = home.path("dotfiles/context_actions");
+        fs::create_dir_all(dotfiles.parent().unwrap()).unwrap();
+        fs::write(&dotfiles, "[]").unwrap();
+        fs::create_dir_all(home.path(ACTIONS).parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&dotfiles, home.path(ACTIONS)).unwrap();
+        home.desktop.install(&menu()).unwrap();
+        assert!(home.path(ACTIONS).is_symlink());
+        assert_eq!(
+            parse(&fs::read_to_string(&dotfiles).unwrap()).unwrap(),
+            actions(EXE, &menu())
+        );
+        home.desktop.uninstall().unwrap();
+        assert!(home.path(ACTIONS).is_symlink());
+        assert_eq!(parse(&fs::read_to_string(&dotfiles).unwrap()).unwrap(), []);
     }
 
     #[test]

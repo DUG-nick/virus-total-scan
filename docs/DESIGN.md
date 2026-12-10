@@ -67,9 +67,10 @@ Ordner (oder eine Auswahl, die Ordner enthält) führen durch einen Assistenten:
 3. **Hash-Phase**: Fortschritt pro Datei, Abbrechen jederzeit möglich, Zwischenergebnisse
    bleiben erhalten.
 4. **Unbekannte Dateien**: Liste mit Checkboxen, darüber der Datenschutzhinweis (2.2).
-   Der Nutzer wählt, welche hochgeladen werden – oder keine. Der Knopf
+   Anfangs ist keine Datei angehakt; der Nutzer wählt, welche hochgeladen werden – oder keine. Der Knopf
    „N Dateien hochladen“ ist die Bestätigung; ein zweiter Dialog entfällt.
-5. **Upload-Phase**: Fortschritt, Abbrechen.
+5. **Upload-Phase**: Fortschritt, Abbrechen. Ein laufender Upload wird zu Ende
+   gesendet; der Abbruch greift danach. Das Hashen bricht sofort ab.
 6. **Ergebnis**: siehe 3.3.
 
 Der Befehl „Hochladen“ auf einem Ordner startet denselben Assistenten; Schritt 4 ist dann
@@ -302,12 +303,34 @@ Verweis auf die VirusTotal-Nutzungsbedingungen im README.
   höchstens 5 s. Jeder Fehler führt zu einem eigenen Fenster statt zu verlorenen Pfaden.
   Rahmenformat: `VTS1`, Länge, Anzahl, je Pfad Länge und Bytes (UTF-16 unter Windows),
   höchstens 16 MiB; gefuzzt.
-  - Bekannte Grenzen: Named Pipes haben unter Windows keine Zeitlimits. Ein Prozess,
-    der sich verbindet und nichts schickt, hält den ersten auf. Named Pipes sind für
-    andere Benutzer sichtbar. Ein anderer Benutzer könnte Pfade einschleusen, die dann
-    nur in der Liste erscheinen, denn hochgeladen wird erst nach Auswahl und
-    Bestätigung. Eine Pipe nur für die eigene SID bräuchte `unsafe`-Windows-Aufrufe
-    und ist für später vorgemerkt.
+  - Andere Benutzer (Windows): Die Standard-Zugriffsrechte einer Named Pipe geben
+    anderen Benutzern nur Lesezugriff. Sie können also keine Pfade in ein offenes
+    Fenster schicken. Sie könnten aber eine Pipe mit dem Namen zuerst anlegen und so
+    Pfade abfangen. Deshalb prüft jeder weitere Prozess, ob der Server-Prozess der Pipe
+    demselben Benutzer gehört (`sysinfo`); sonst öffnet er ein eigenes Fenster.
+  - Bekannte Grenze: Named Pipes haben unter Windows keine Zeitlimits. Ein Prozess
+    desselben Benutzers, der sich verbindet und nichts schickt, hält den ersten auf.
+
+### Ergebnisse des Code-Audits vor v0.1.0
+
+- CSV-Export: Felder, die mit `=`, `+`, `-`, `@`, Tab oder CR beginnen, bekommen ein
+  führendes `'`, damit Tabellenprogramme sie nicht als Formel ausführen.
+- Upload-Auswahl: Anfangs ist nichts angehakt.
+- Terminal: Steuerzeichen in Dateinamen und Meldungen erscheinen als Escape
+  (`\u{1b}`), damit sie das Terminal nicht steuern.
+- Upload-URL: Nur eine Adresse auf dem Server der API wird angenommen, sonst würde
+  der API-Key an einen fremden Server gehen. `http` wird zu `https`.
+- API-Key: genau 64 Hex-Zeichen; der Speicher wird beim Freigeben überschrieben
+  (`zeroize`). Kopien in Eingabefeldern und Systempuffern erfasst das nicht.
+- Exit-Code 3 auch bei Dateien, die VirusTotal nicht kennt: Niemand hat sie geprüft.
+- Große Uploads zählen zwei Anfragen (Upload-URL und Upload) im Anfragelimit.
+- Ergebnisse von Uploads werden nicht unter dem vorher berechneten Hash
+  zwischengespeichert, denn die Datei kann sich inzwischen geändert haben.
+- Kontextmenü: Programmpfade mit `%` werden abgelehnt (Platzhalter). Eine
+  COSMIC-Konfiguration hinter einem Symlink wird über den Link geschrieben.
+- `vt-scan-gui` zeigt Fehler unter Windows in einem Dialog, wenn keine Konsole da ist.
+- CI: Actions auf Commit-SHAs festgelegt, Werkzeuge auf Versionen, Dependabot für
+  Actions und Cargo; Releases mit `SHA256SUMS` und Build-Provenance.
 
 ## 11. Offene Punkte
 

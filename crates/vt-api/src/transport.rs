@@ -252,7 +252,7 @@ pub(crate) mod tests {
     }
 
     fn key() -> ApiKey {
-        ApiKey::new("k3y").unwrap()
+        ApiKey::new(&"3".repeat(64)).unwrap()
     }
 
     #[test]
@@ -280,7 +280,10 @@ pub(crate) mod tests {
                 .head
                 .starts_with("GET /api/v3/files/abc HTTP/1.1\r\n")
         );
-        assert_eq!(received[0].header("x-apikey"), Some("k3y"));
+        assert_eq!(
+            received[0].header("x-apikey"),
+            Some("3".repeat(64).as_str())
+        );
         assert!(
             received[0]
                 .header("user-agent")

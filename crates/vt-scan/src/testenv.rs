@@ -9,6 +9,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+/// A well-formed API key for tests.
+pub const KEY: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
 use keyring_core::{Entry, mock};
 use vt_api::ApiKey;
 use vt_core::Sha256;
@@ -192,7 +195,7 @@ impl Fake {
     /// With an API key stored.
     pub fn with_key() -> Arc<Self> {
         let fake = Self::new();
-        fake.save_key("key");
+        fake.save_key(KEY);
         fake
     }
 
@@ -278,7 +281,7 @@ impl Environment for Fake {
     }
 
     fn api(&self, key: ApiKey) -> Box<dyn VirusTotal> {
-        assert_eq!(key.expose(), "key");
+        assert_eq!(key.expose(), KEY);
         Box::new(Shared(Arc::clone(&self.api)))
     }
 

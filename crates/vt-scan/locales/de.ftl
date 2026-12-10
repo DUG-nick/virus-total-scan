@@ -18,7 +18,7 @@ key-explain = vt-scan braucht deinen persönlichen API-Key von { -virustotal }. 
 key-link = API-Key bei { -virustotal } abrufen
 key-label = API-Key
 key-save = Speichern und weiter
-key-invalid = Ein API-Key besteht nur aus Buchstaben und Ziffern.
+key-invalid = Ein API-Key besteht aus genau 64 Zeichen 0–9 und a–f.
 key-store-error = Der Anmeldeinformationsspeicher ist nicht verfügbar: { $error }
 
 scope-title = Welche Dateien?

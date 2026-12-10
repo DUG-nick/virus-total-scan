@@ -75,6 +75,22 @@ pub struct Menu {
     pub labels: Labels,
 }
 
+impl Menu {
+    /// The program path as text for a menu entry.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MenuError::UnsupportedPath`] if the path is not valid
+    /// Unicode or contains `%`, which file managers would read as the start
+    /// of a placeholder such as `%F` or `%1`.
+    pub fn exe_text(&self) -> Result<&str, MenuError> {
+        self.exe
+            .to_str()
+            .filter(|exe| !exe.contains('%'))
+            .ok_or_else(|| MenuError::UnsupportedPath(self.exe.clone()))
+    }
+}
+
 /// Error while changing the menu.
 #[derive(Debug, thiserror::Error)]
 pub enum MenuError {
@@ -85,7 +101,10 @@ pub enum MenuError {
     #[error("the home directory is unknown (HOME is not set)")]
     NoHome,
     /// The program path cannot be written into the menu.
-    #[error("the program path is not valid Unicode: {}", .0.display())]
+    #[error(
+        "the program path cannot be used in a menu (not valid Unicode, or contains %): {}",
+        .0.display()
+    )]
     UnsupportedPath(PathBuf),
     /// Reading or writing a file failed.
     #[error("{}: {source}", path.display())]
@@ -214,12 +233,33 @@ mod tests {
         );
         assert_eq!(
             MenuError::UnsupportedPath("p".into()).to_string(),
-            "the program path is not valid Unicode: p"
+            "the program path cannot be used in a menu (not valid Unicode, or contains %): p"
         );
         assert_eq!(MenuError::Registry("r".into()).to_string(), "registry: r");
         assert!(MenuError::Unsupported.to_string().contains("not supported"));
         assert!(MenuError::NoHome.to_string().contains("HOME"));
         assert!(MenuError::NoFileManager.to_string().contains("Nautilus"));
+    }
+
+    #[test]
+    fn program_paths_for_menus() {
+        let menu = |exe: &str| Menu {
+            exe: exe.into(),
+            labels: Labels {
+                hash: "h".into(),
+                upload: "u".into(),
+            },
+        };
+        assert_eq!(
+            menu("/opt/vt scan/vt-scan").exe_text().unwrap(),
+            "/opt/vt scan/vt-scan"
+        );
+        for bad in ["/opt/100%/vt-scan", "/opt/%F/vt-scan"] {
+            assert_eq!(
+                menu(bad).exe_text().unwrap_err().to_string(),
+                MenuError::UnsupportedPath(bad.into()).to_string()
+            );
+        }
     }
 
     #[test]

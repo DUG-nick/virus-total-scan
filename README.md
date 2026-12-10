@@ -34,6 +34,10 @@ Die Pakete hängen an den [Releases](https://github.com/DUG-nick/virus-total-sca
   mit `vt-scan install`. Vor dem Entfernen des Pakets bitte `vt-scan uninstall` aufrufen,
   sonst bleiben die Einträge ohne Programm zurück.
 
+Jedes Release enthält `SHA256SUMS` und einen Herkunftsnachweis (Build Provenance).
+Prüfen lässt sich ein Paket mit `sha256sum -c SHA256SUMS --ignore-missing` oder mit
+`gh attestation verify <Datei> --repo DUG-nick/virus-total-scan`.
+
 Danach einmal den API-Key hinterlegen, mit `vt-scan key set` oder beim ersten Aufruf im
 Fenster.
 
@@ -87,7 +91,7 @@ vt-scan upload datei.exe         # Unbekannte Dateien nach Rückfrage hochladen
 vt-scan --help                   # alle Optionen (Rekursion, versteckte Dateien, Limits, Rate)
 ```
 
-Exit-Codes: 0 nichts gefunden, 1 Funde, 2 Fehler, 3 nicht alle Dateien geprüft.
+Exit-Codes: 0 nichts gefunden, 1 Funde, 2 Fehler, 3 nicht alle Dateien geprüft (auch: Dateien, die VirusTotal nicht kennt).
 
 ## Entwicklung
 

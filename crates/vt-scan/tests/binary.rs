@@ -49,3 +49,18 @@ fn usage_error() {
             .contains("Usage: vt-scan upload")
     );
 }
+
+#[test]
+fn errors_of_the_program_for_the_context_menu() {
+    // With a stderr to write to, there is no dialog.
+    let output = Command::new(env!("CARGO_BIN_EXE_vt-scan-gui"))
+        .arg("upload")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        String::from_utf8(output.stderr)
+            .unwrap()
+            .contains("Usage: vt-scan upload")
+    );
+}
