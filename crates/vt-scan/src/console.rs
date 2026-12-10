@@ -190,6 +190,26 @@ pub(crate) mod tests {
         assert_eq!(err.text(), "");
     }
 
+    /// A writer whose flush fails.
+    struct Unflushable;
+
+    impl Write for Unflushable {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Err(io::Error::other("gone"))
+        }
+    }
+
+    #[test]
+    fn flush_errors_pass_through() {
+        let mut escaped = Escaped(Unflushable);
+        assert_eq!(escaped.flush().unwrap_err().to_string(), "gone");
+        assert_eq!(escaped.write(b"x").unwrap(), 1);
+    }
+
     #[test]
     fn control_characters_are_escaped() {
         let (mut console, out, err) = console("");

@@ -25,6 +25,11 @@ exclude_re = [
     # Opens a real window and blocks until it is closed. The application it
     # shows is tested headless through `App` (egui_kittest).
     "replace <impl Environment for System>::show_window -> ",
+    # The error dialog of vt-scan-gui exists only on Windows; on Linux its
+    # condition is not compiled, and whether the program failed does not
+    # change what is written to stderr (tested in tests/binary.rs).
+    "app\\.rs:.* in report$",
+    "replace == with != in gui_main",
 ]
 
 # The window tests wait up to 5 s for background threads; a mutant that
