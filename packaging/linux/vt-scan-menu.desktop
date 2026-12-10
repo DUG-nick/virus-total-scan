@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=vt-scan context menu
+Name[de]=vt-scan-Kontextmenü
+Comment=Adds the VirusTotal entries to the file manager once per user
+Comment[de]=Richtet die VirusTotal-Einträge im Dateimanager einmal pro Benutzer ein
+Exec=vt-scan install --once
+NoDisplay=true
+Terminal=false
+X-GNOME-Autostart-enabled=true

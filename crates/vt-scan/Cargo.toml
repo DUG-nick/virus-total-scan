@@ -30,3 +30,27 @@ egui_kittest = { version = "0.38.0", features = ["eframe"] }
 fluent-syntax = "0.12"
 keyring-core = "1.1.0"
 tempfile = "3.27.0"
+
+# Debian package: cargo deb -p vt-scan (after scripts/third-party-licenses.sh)
+[package.metadata.deb]
+maintainer = "vt-scan maintainers <DUG-nick@users.noreply.github.com>"
+copyright = "vt-scan contributors"
+changelog = "../../packaging/linux/changelog"
+license-file = ["../../packaging/linux/copyright", "0"]
+extended-description = """\
+Checks files and folders with VirusTotal from the context menu of Nautilus \
+and COSMIC Files: by SHA-256 hash, or by upload after confirmation. Each user \
+gets the menu entries at the next login, or at once with "vt-scan install". \
+Not affiliated with VirusTotal or Google."""
+section = "utils"
+priority = "optional"
+# The window loads these at run time, so $auto does not see them.
+depends = "$auto, libxkbcommon0, libegl1 | libvulkan1"
+suggests = "python3-nautilus"
+assets = [
+    ["target/release/vt-scan", "usr/bin/", "755"],
+    ["target/release/vt-scan-gui", "usr/bin/", "755"],
+    ["../../packaging/linux/vt-scan-menu.desktop", "etc/xdg/autostart/", "644"],
+    ["../../README.md", "usr/share/doc/vt-scan/", "644"],
+    ["../../target/about/THIRD-PARTY-LICENSES.txt", "usr/share/doc/vt-scan/", "644"],
+]

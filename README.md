@@ -4,8 +4,8 @@ Prüft Dateien und Ordner direkt aus dem Kontextmenü des Dateimanagers mit
 [VirusTotal](https://www.virustotal.com) – wahlweise per SHA-256-Hash (keine Datei
 verlässt den Rechner) oder per Upload nach ausdrücklicher Bestätigung.
 
-> **Status:** Meilenstein M3: Kern, API-Client, Kommandozeile, Fenster und
-> Kontextmenü. Installer folgen. Details: [docs/DESIGN.md](docs/DESIGN.md).
+> **Status:** Meilenstein M4: Kern, API-Client, Kommandozeile, Fenster,
+> Kontextmenü und Installer. Details: [docs/DESIGN.md](docs/DESIGN.md).
 
 Plattformen: Windows (Explorer), Ubuntu und Pop!_OS (Nautilus, COSMIC Files); macOS später.
 
@@ -20,12 +20,30 @@ Plattformen: Windows (Explorer), Ubuntu und Pop!_OS (Nautilus, COSMIC Files); ma
   eingesehen werden. Keine vertraulichen Dateien hochladen.
 - Dieses Projekt steht in keiner Verbindung zu VirusTotal oder Google.
 
+## Installation
+
+Die Pakete hängen an den [Releases](https://github.com/DUG-nick/virus-total-scan/releases)
+(und bei jedem Build als Artefakt des Workflows „Packages“).
+
+- **Windows:** `vt-scan-<Version>-x64.msi` installiert für den aktuellen Benutzer, ohne
+  Administratorrechte, nach `%LOCALAPPDATA%\Programs\vt-scan`. Es trägt das Programm in
+  den `PATH` ein und richtet das Kontextmenü ein. Beim Deinstallieren verschwindet
+  beides wieder. Das MSI ist noch nicht signiert, SmartScreen warnt deshalb.
+- **Ubuntu, Pop!_OS (22.04 und neuer):** `sudo apt install ./vt-scan_<Version>-1_amd64.deb`.
+  Das Kontextmenü richtet sich für jeden Benutzer bei der nächsten Anmeldung ein, sofort
+  mit `vt-scan install`. Vor dem Entfernen des Pakets bitte `vt-scan uninstall` aufrufen,
+  sonst bleiben die Einträge ohne Programm zurück.
+
+Danach einmal den API-Key hinterlegen, mit `vt-scan key set` oder beim ersten Aufruf im
+Fenster.
+
 ## Kontextmenü
 
 ```sh
 vt-scan install             # Einträge für den aktuellen Benutzer anlegen
 vt-scan install --lang en   # Texte der Einträge auf Englisch
 vt-scan uninstall           # Einträge wieder entfernen
+vt-scan install --once      # nur, wenn noch nie installiert oder entfernt (Anmeldung)
 ```
 
 Es gibt zwei Einträge: „Mit VirusTotal prüfen (Hash)“ und „Zu VirusTotal hochladen“.
@@ -81,6 +99,8 @@ cargo mutants --workspace
 cargo +nightly fuzz list                         # parse_digest, parse_response, parse_frame, parse_context_actions
 cargo +nightly fuzz run parse_frame fuzz/corpus/parse_frame fuzz/seeds/parse_frame
 cargo deny check
+scripts/third-party-licenses.sh && cargo deb -p vt-scan   # .deb bauen
+scripts/test-deb.sh target/debian/*.deb                    # installieren, prüfen, entfernen
 ```
 
 ## Lizenz

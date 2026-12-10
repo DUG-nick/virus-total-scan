@@ -1,0 +1,6 @@
+vt-scan (0.1.0-1) unstable; urgency=medium
+
+  * First package: hash lookup and upload from the context menu of Nautilus
+    and COSMIC Files, set up per user at login.
+
+ -- vt-scan maintainers <DUG-nick@users.noreply.github.com>  Thu, 10 Dec 2026 12:00:00 +0000

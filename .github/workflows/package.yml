@@ -1,0 +1,90 @@
+name: Packages
+
+# Builds the installers on every push and tests them by installing and
+# removing them. A tag v* publishes them as a GitHub release.
+on:
+  push:
+    branches: [main, "claude/**"]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  deb:
+    # The oldest supported Ubuntu, so that the glibc requirement fits
+    # Ubuntu and Pop!_OS 22.04 and newer.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deb,cargo-about
+      - run: scripts/third-party-licenses.sh
+      - run: cargo deb -p vt-scan
+      - name: Lint the package
+        run: |
+          sudo apt-get install -y lintian
+          lintian --fail-on error --info target/debian/*.deb
+      - name: Install, set up a user, remove
+        run: scripts/test-deb.sh target/debian/*.deb
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deb
+          path: target/debian/*.deb
+
+  msi:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-about
+      - name: Install WiX 5
+        run: dotnet tool install --global wix --version 5.0.2
+      - shell: bash
+        run: scripts/third-party-licenses.sh
+      - run: cargo build --release -p vt-scan
+      - name: Build the MSI
+        shell: bash
+        run: |
+          version="$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "vt-scan") | .version')"
+          mkdir -p target/msi
+          wix build -arch x64 -d Version="$version" -d BinDir=target/release \
+            -d DocDir=target/about -o "target/msi/vt-scan-$version-x64.msi" \
+            packaging/windows/vt-scan.wxs
+      - name: Install, check, remove
+        shell: pwsh
+        run: scripts/test-msi.ps1 (Get-ChildItem target/msi/*.msi).FullName
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: msi
+          path: |
+            target/msi/*.msi
+            *.log
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [deb, msi]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v5
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --title "vt-scan $GITHUB_REF_NAME" --generate-notes \
+            deb/*.deb msi/*.msi

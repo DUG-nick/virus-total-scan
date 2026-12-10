@@ -1,6 +1,6 @@
 # vt-scan – Design
 
-Stand: 2026-12-09 · Status: M3 umgesetzt
+Stand: 2026-12-09 · Status: M4 umgesetzt
 
 ## 1. Ziel
 
@@ -196,12 +196,30 @@ Verweis auf die VirusTotal-Nutzungsbedingungen im README.
 
 ## 8. Installer und Verteilung
 
-- Windows: MSI über `cargo-wix` (WiX), Installation pro Benutzer ohne Adminrechte,
-  ruft `vt-scan install` auf; Deinstallation entfernt die Einträge.
-- Linux: `.deb` über `cargo-deb`. Paket installiert Binary, `.desktop`-Datei und
-  (falls verfügbar) die `nautilus-python`-Erweiterung systemweit. Die benutzerbezogenen
-  Einträge (Nautilus-Skripte, COSMIC) legt `vt-scan` beim ersten Start an.
-- Release-Workflow in GitHub Actions baut und hängt die Pakete an GitHub Releases an.
+- **Windows:** MSI, gebaut mit WiX 5 aus `packaging/windows/vt-scan.wxs`. Installation
+  pro Benutzer (`Scope="perUser"`) nach `%LOCALAPPDATA%\Programs\vt-scan`, ohne
+  Adminrechte, mit Eintrag im Benutzer-`PATH`. Benutzerdefinierte Aktionen rufen nach
+  dem Kopieren `vt-scan-gui.exe install` und vor dem Entfernen
+  `vt-scan-gui.exe uninstall` auf. Bei einem Update bleibt das Menü stehen.
+  WiX 6 verlangt eine Wartungsgebühr für Organisationen mit Einnahmen; WiX 5 (MS-RL)
+  nicht, und das gebaute MSI ist von der WiX-Lizenz nicht betroffen.
+  `cargo-wix` unterstützt nur WiX 3 und wird deshalb nicht verwendet.
+- **Linux:** `.deb` über `cargo-deb`, gebaut auf Ubuntu 22.04. So passt die
+  glibc-Anforderung zu Ubuntu und Pop!_OS ab 22.04. Inhalt: `/usr/bin/vt-scan`,
+  `/usr/bin/vt-scan-gui`, die Dokumentation mit Lizenzhinweisen und
+  `/etc/xdg/autostart/vt-scan-menu.desktop`. Dieser Autostart-Eintrag ruft bei der
+  Anmeldung `vt-scan install --once` auf. So bekommt jeder Benutzer das Menü, ohne dass
+  das Paket in Home-Verzeichnisse schreibt. `--once` tut nichts mehr, sobald der Benutzer
+  installiert oder deinstalliert hat (Markierung in `~/.local/state/vt-scan/`).
+  Ein entferntes Menü kommt also nicht wieder. Paketskripte können die Einträge in den
+  Home-Verzeichnissen nicht entfernen; vor `apt remove` ist `vt-scan uninstall` nötig.
+- **Lizenzhinweise:** `cargo about` erzeugt `THIRD-PARTY-LICENSES.txt` mit den
+  Lizenztexten aller Abhängigkeiten, auch denen der eingebetteten Schriften. Beide Pakete
+  liefern die Datei mit.
+- **Tests:** Der Workflow „Packages“ baut beide Pakete bei jedem Push, prüft das `.deb`
+  mit lintian und installiert beide: `scripts/test-deb.sh` simuliert eine Anmeldung mit
+  Nautilus, `scripts/test-msi.ps1` prüft Dateien, `PATH` und Registry und deinstalliert.
+- **Release:** Ein Tag `v*` veröffentlicht beide Pakete als GitHub-Release.
 
 ## 9. Meilensteine
 
