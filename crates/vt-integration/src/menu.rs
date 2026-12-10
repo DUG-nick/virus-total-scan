@@ -5,6 +5,7 @@
 //!   context actions.
 //! - Windows: Explorer through verbs in `HKEY_CURRENT_USER\Software\Classes`.
 
+use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -142,6 +143,28 @@ pub trait Menus: Send + Sync {
     fn uninstall(&self) -> Result<Vec<String>, MenuError>;
 }
 
+/// An absolute path from an environment variable.
+pub(crate) fn absolute(value: Option<OsString>) -> Option<PathBuf> {
+    value.map(PathBuf::from).filter(|path| path.is_absolute())
+}
+
+/// The file that records that the user has decided about the menu, by
+/// installing or uninstalling it; `vt-scan install --once` then does nothing.
+/// It is in `XDG_STATE_HOME`, `~/.local/state` or `%LOCALAPPDATA%`.
+#[must_use]
+pub fn marker(var: &dyn Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+    absolute(var("XDG_STATE_HOME"))
+        .or_else(|| absolute(var("HOME")).map(|home| home.join(".local/state")))
+        .or_else(|| absolute(var("LOCALAPPDATA")))
+        .map(|base| base.join("vt-scan").join("menu-decided"))
+}
+
+/// [`marker`] of this process.
+#[must_use]
+pub fn system_marker() -> Option<PathBuf> {
+    marker(&|name| std::env::var_os(name))
+}
+
 /// Name of the program without console window, next to `vt-scan`.
 pub const GUI_PROGRAM: &str = "vt-scan-gui";
 
@@ -211,6 +234,22 @@ mod tests {
             .join(format!("{GUI_PROGRAM}{}", std::env::consts::EXE_SUFFIX));
         std::fs::write(&gui, b"").unwrap();
         assert_eq!(program(&exe), gui);
+    }
+
+    #[test]
+    fn markers() {
+        // Absolute on every system.
+        let root = std::env::temp_dir();
+        let only = |wanted: &'static str| {
+            let root = root.clone();
+            move |name: &str| (name == wanted).then(|| root.clone().into_os_string())
+        };
+        let expected = |base: PathBuf| Some(base.join("vt-scan").join("menu-decided"));
+        assert_eq!(marker(&only("XDG_STATE_HOME")), expected(root.clone()));
+        assert_eq!(marker(&only("HOME")), expected(root.join(".local/state")));
+        assert_eq!(marker(&only("LOCALAPPDATA")), expected(root.clone()));
+        assert_eq!(marker(&|_| Some("relative".into())), None);
+        assert_eq!(system_marker().is_some(), system_marker().is_some());
     }
 
     #[test]

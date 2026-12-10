@@ -153,6 +153,8 @@ pub struct Fake {
     pub instances: FakeInstances,
     /// The program; `None` if it cannot be found.
     pub exe: Option<PathBuf>,
+    /// The file recording the decision about the menu.
+    pub marker: Option<PathBuf>,
 }
 
 impl Fake {
@@ -171,6 +173,7 @@ impl Fake {
             menus: Some(FakeMenus::default()),
             instances: FakeInstances::default(),
             exe: Some(PathBuf::from("/opt/vt-scan/vt-scan")),
+            marker: None,
         }
     }
 
@@ -305,5 +308,9 @@ impl Environment for Fake {
 
     fn current_exe(&self) -> io::Result<PathBuf> {
         self.exe.clone().ok_or_else(|| io::Error::other("no /proc"))
+    }
+
+    fn menu_marker(&self) -> Option<PathBuf> {
+        self.marker.clone()
     }
 }

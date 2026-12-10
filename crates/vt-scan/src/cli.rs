@@ -54,6 +54,10 @@ pub enum Command {
         /// Language of the entries; the language of the system by default.
         #[arg(long, value_enum)]
         lang: Option<Lang>,
+        /// Do nothing if the entries were installed or uninstalled before;
+        /// for the automatic setup at login.
+        #[arg(long)]
+        once: bool,
     },
     /// Remove the entries from the context menu.
     Uninstall,
@@ -245,7 +249,16 @@ mod tests {
         assert_eq!(
             command,
             Command::Install {
-                lang: Some(Lang::De)
+                lang: Some(Lang::De),
+                once: false
+            }
+        );
+        let command = parse(&["install", "--once"]).unwrap().command;
+        assert_eq!(
+            command,
+            Command::Install {
+                lang: None,
+                once: true
             }
         );
         let command = parse(&["uninstall"]).unwrap().command;

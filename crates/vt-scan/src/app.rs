@@ -64,6 +64,10 @@ pub trait Environment: Send + Sync {
     ///
     /// Returns an error if the system cannot tell.
     fn current_exe(&self) -> io::Result<PathBuf>;
+
+    /// The file recording that the user decided about the menu; `None` if
+    /// there is no place for it.
+    fn menu_marker(&self) -> Option<PathBuf>;
 }
 
 impl std::fmt::Debug for dyn Environment {
@@ -118,6 +122,10 @@ impl Environment for System {
     fn current_exe(&self) -> io::Result<PathBuf> {
         std::env::current_exe()
     }
+
+    fn menu_marker(&self) -> Option<PathBuf> {
+        menu::system_marker()
+    }
 }
 
 /// The program: runs the command line of this process in the real
@@ -146,10 +154,17 @@ pub fn run(args: Vec<OsString>, env: &Arc<dyn Environment>, console: &mut Consol
     };
     match cli.command {
         Command::Key { action } => key(action, env.as_ref(), console),
-        Command::Install { lang } => {
-            install(lang.unwrap_or_else(Lang::detect), env.as_ref(), console)
+        Command::Install { once, .. } if once && env.menu_marker().is_some_and(|m| m.exists()) => {
+            Exit::Clean
         }
-        Command::Uninstall => changed(env.menus().and_then(|menus| menus.uninstall()), console),
+        Command::Install { lang, .. } => {
+            let exit = install(lang.unwrap_or_else(Lang::detect), env.as_ref(), console);
+            remember(exit, env.as_ref(), console)
+        }
+        Command::Uninstall => {
+            let exit = changed(env.menus().and_then(|menus| menus.uninstall()), console);
+            remember(exit, env.as_ref(), console)
+        }
         Command::Hash(scan) if scan.gui => window(Mode::Hash, scan, env, console),
         Command::Upload { scan, .. } if scan.gui => window(Mode::Upload, scan, env, console),
         Command::Hash(scan) => scan_files(&scan, None, env.as_ref(), console),
@@ -183,6 +198,25 @@ fn install(lang: Lang, env: &dyn Environment, console: &mut Console) -> Exit {
         },
     };
     changed(env.menus().and_then(|menus| menus.install(&menu)), console)
+}
+
+/// Records that the user decided about the menu, after a successful change.
+fn remember(exit: Exit, env: &dyn Environment, console: &mut Console) -> Exit {
+    let Some(marker) = env.menu_marker().filter(|_| exit == Exit::Clean) else {
+        return exit;
+    };
+    let written = marker
+        .parent()
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .and_then(|()| std::fs::write(&marker, ""));
+    if let Err(error) = written {
+        say!(
+            console.err,
+            "warning: cannot write {}: {error}",
+            marker.display()
+        );
+    }
+    exit
 }
 
 /// Reports the changes of the context menu.
@@ -743,6 +777,63 @@ mod tests {
     }
 
     #[test]
+    fn install_once() {
+        let mut fake = Fake::unshared();
+        let marker = fake.dir.path().join("state/vt-scan/menu-decided");
+        fake.marker = Some(marker.clone());
+        let fake = Arc::new(fake);
+        // The first time it installs and remembers it.
+        assert_eq!(fake.run(&["install", "--once"], "").0, Exit::Clean);
+        assert!(marker.exists());
+        // Then it does nothing, unless asked without --once.
+        assert_eq!(
+            fake.run(&["install", "--once"], ""),
+            (Exit::Clean, String::new(), String::new())
+        );
+        assert_eq!(fake.menu_log().len(), 1);
+        assert_eq!(fake.run(&["install"], "").0, Exit::Clean);
+        assert_eq!(fake.menu_log().len(), 2);
+        // Uninstalling is a decision as well.
+        std::fs::remove_file(&marker).unwrap();
+        assert_eq!(fake.run(&["uninstall"], "").0, Exit::Clean);
+        assert!(marker.exists());
+        assert_eq!(fake.run(&["install", "--once"], "").1, "");
+        // Without a place for the marker, --once always installs.
+        let fake = Fake::new();
+        assert_eq!(fake.run(&["install", "--once"], "").0, Exit::Clean);
+        assert_eq!(fake.run(&["install", "--once"], "").0, Exit::Clean);
+        assert_eq!(fake.menu_log().len(), 2);
+    }
+
+    #[test]
+    fn marker_problems() {
+        // A failed change is not remembered.
+        let mut fake = Fake::unshared();
+        let marker = fake.dir.path().join("menu-decided");
+        fake.marker = Some(marker.clone());
+        fake.menus = None;
+        let fake = Arc::new(fake);
+        assert_eq!(fake.run(&["install", "--once"], "").0, Exit::Error);
+        assert!(!marker.exists());
+        // A marker that cannot be written is only a warning.
+        let mut fake = Fake::unshared();
+        let blocker = fake.dir.path().join("file");
+        std::fs::write(&blocker, "").unwrap();
+        fake.marker = Some(blocker.join("menu-decided"));
+        let fake = Arc::new(fake);
+        let (exit, out, err) = fake.run(&["uninstall"], "");
+        assert_eq!((exit, out.as_str()), (Exit::Clean, "removed a\n"));
+        assert!(err.starts_with("warning: cannot write "), "{err}");
+        // A marker without a directory.
+        let mut fake = Fake::unshared();
+        fake.marker = Some(PathBuf::new());
+        let fake = Arc::new(fake);
+        let (exit, _, err) = fake.run(&["uninstall"], "");
+        assert_eq!(exit, Exit::Clean);
+        assert!(err.starts_with("warning: cannot write "), "{err}");
+    }
+
+    #[test]
     fn install_and_uninstall_the_menu() {
         let fake = Fake::new();
         assert_eq!(
@@ -823,5 +914,6 @@ mod tests {
         drop(system.menus());
         drop(system.instances());
         assert!(system.current_exe().unwrap().is_absolute());
+        assert_eq!(system.menu_marker(), menu::system_marker());
     }
 }

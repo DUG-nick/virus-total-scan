@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-use super::{Menu, MenuError, Menus, Verb};
+use super::{Menu, MenuError, Menus, Verb, absolute};
 
 /// Marks files written by `vt-scan`.
 pub const MARKER: &str = "Installed by vt-scan; removed by \"vt-scan uninstall\".";
@@ -35,11 +35,6 @@ pub struct Desktop {
     config_home: PathBuf,
     search_path: Vec<PathBuf>,
     library_dirs: Vec<PathBuf>,
-}
-
-/// An absolute path from an environment variable.
-fn absolute(value: Option<OsString>) -> Option<PathBuf> {
-    value.map(PathBuf::from).filter(|path| path.is_absolute())
 }
 
 impl Desktop {
